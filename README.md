@@ -54,6 +54,7 @@
 | Hosting | GitHub Pages (HTTPS) |
 | CI/CD | GitHub Actions (`deploy.yml`) — push to `main` auto-deploys |
 | Tests | 8 pages in `tests/detect/` — 128 assertions |
+| Version | shown in the header as `v0.0NN` (commit count) |
 
 ---
 
