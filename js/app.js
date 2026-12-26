@@ -40,6 +40,13 @@ const App = {
       this._updateSizeLabel();
     }
 
+    // Кнопка «Линейка» — калибровка масштаба (2 тапа по рискам)
+    const rulerBtn = document.getElementById('btn-ruler');
+    if (rulerBtn) {
+      rulerBtn.addEventListener('click', () => this._startRuler());
+    }
+    document.addEventListener('ruler:calibrated', () => this._updateRulerInfo());
+
     // Кнопка «Контуры» — изображение с отмеченными камнями
     document.getElementById('btn-export').addEventListener('click', () => {
       this._openExport();
@@ -209,6 +216,30 @@ const App = {
     }
   },
 
+  /* ---------- Калибровка по линейке ---------- */
+  _startRuler() {
+    if (!Camera.hasPhoto) {
+      Toast.show('⚠️ Сначала сделайте снимок');
+      return;
+    }
+    Canvas.rulerMode = true;
+    Canvas._rulerFirst = null;
+    if (typeof Ruler !== 'undefined') Ruler.reset();
+    Toast.show('📏 Отметьте два деления линейки (0 и 50 мм)');
+    Canvas.redraw();
+  },
+
+  _updateRulerInfo() {
+    const el = document.getElementById('ruler-info');
+    if (!el) return;
+    if (typeof Ruler !== 'undefined' && Ruler.isCalibrated()) {
+      el.textContent = '📏 ' + Ruler.pxPerMm.toFixed(2) + ' px/мм';
+      el.classList.remove('hidden');
+    } else {
+      el.classList.add('hidden');
+    }
+  },
+
   /* ---------- Размер камня (подсказка детектору) ---------- */
   // Значения слайдера: 0=XS, 1=S, 2=M, 3=L → делитель min(W,H)
   _sizeDivisors: [220, 150, 100, 65],
@@ -250,9 +281,26 @@ const App = {
       const img = document.getElementById('photo-img');
       const w = img.naturalWidth;
       const h = img.naturalHeight;
-      // размер камня из слайдера «Stone Size» (XS/S/M/L → 220/150/100/65)
+      // размер камня: из линейки (stonePx, px исходного фото), иначе
+      // фолбэк — слайдер «Stone Size» (XS/S/M/L → 220/150/100/65)
       const sizeDiv = this._getSizeDiv();
-      marks = Detector.detect(img, w, h, { sizeDiv });
+      const calibrated = typeof Ruler !== 'undefined' && Ruler.isCalibrated();
+      const opts = { sizeDiv };
+      if (calibrated) {
+        opts.rulerRect = Ruler.getRulerRect(); // не считать линейку камнями
+        // Авто-размер: если пользователь не задал размер камня, берём медиану
+        // найденных радиусов как диаметр камня (вторая проходка).
+        if (!(Ruler.stonePx > 0)) {
+          const probe = Detector.detect(img, w, h, opts);
+          if (probe.length > 0) {
+            const frs = probe.map(m => m.fr).sort((a, b) => a - b);
+            const medFr = frs[Math.floor(frs.length / 2)];
+            Ruler.stonePx = medFr * Math.min(w, h) * 2;
+          }
+        }
+        if (Ruler.stonePx > 0) opts.stonePx = Ruler.stonePx;
+      }
+      marks = Detector.detect(img, w, h, opts);
     } catch (err) {
       console.error('Auto detect error:', err);
       Toast.show('⚠️ Не удалось загрузить OpenCV. Попробуйте позже.');
@@ -274,7 +322,16 @@ const App = {
     });
 
     const c = Counter.getCounts();
-    Toast.show(`🤖 Найдено: ◇${c.clear} бесцветных + ◆${c.color} цветных = Σ${c.total}`);
+    let mmNote = '';
+    // Если линейка откалибрована — показываем средний диаметр камней в мм
+    if (typeof Ruler !== 'undefined' && Ruler.isCalibrated() && marks.length > 0) {
+      const minSide = Math.min(w, h);
+      let sum = 0;
+      for (const m of marks) sum += m.fr * minSide * 2;
+      const avgMm = (sum / marks.length) / Ruler.pxPerMm;
+      mmNote = ` | ср. ⌀ ${avgMm.toFixed(1)} мм`;
+    }
+    Toast.show(`🤖 Найдено: ◇${c.clear} бесцветных + ◆${c.color} цветных = Σ${c.total}${mmNote}`);
   },
 
   /* ---------- Сохранение ---------- */

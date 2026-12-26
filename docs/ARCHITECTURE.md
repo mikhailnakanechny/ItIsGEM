@@ -31,6 +31,7 @@ ItIsGEM/
 │   ├── toast.js        # Toast notifications
 │   ├── counter.js      # Two counters + undo + mode
 │   ├── detector.js     # OpenCV.js auto-detection
+│   ├── ruler.js        # Ruler scale calibration (px/mm)
 │   ├── camera.js       # getUserMedia, photo capture
 │   ├── canvas.js       # Canvas marking + export image
 │   └── app.js          # Entry point, dialogs, history
@@ -95,8 +96,22 @@ Adaptive **background-delta + distance transform + local maxima** pipeline
    `try { … } finally { … }` and deleted there — verified 5 consecutive runs
    do not grow `cv.HEAPU8`
 
+### Ruler calibration (ruler.js) — primary sizing path
+
+`Ruler` stores two tapped ruler ticks (`p1`, `p2`, in source px) and the
+distance in mm between them → `pxPerMm = |p2-p1| / mm`. From that:
+
+- `getRulerRect()` — a band around the segment (padding 25% of its length)
+  is zeroed in the mask, so ruler digits/ticks never become stones
+  (smaller padding fragments the ruler mask and explodes the peaks)
+- app auto-sizes the detector from the median detected radius
+  (`stonePx` in source px) and shows the mean diameter in mm
+- `Detector.detect(src, w, h, { stonePx, rulerRect })`: `stonePx` sets
+  `minDist = stonePx * scale` and `maxRadius = minDist * 2.5` (so macro shots
+  of large stones are not dropped by the size cap)
+
 The `Stone size` slider (XS/S/M/L → divisor 220/150/100/65; smaller divisor
-→ larger `minDist`) tunes the splitting for tiny melee vs larger stones.
+→ larger `minDist`) remains the **fallback** when no ruler is calibrated.
 `_dedupe` is gone — distance-transform peaks are already distinct.
 
 ## Tap-to-remove

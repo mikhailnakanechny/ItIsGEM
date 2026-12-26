@@ -89,13 +89,18 @@ const Detector = {
    * @param {number} imgW — ширина фото
    * @param {number} imgH — высота фото
    * @param {object} [opts]
-   * @param {number} [opts.sizeDiv] — размер камня: делитель min(W,H) (220 XS / 150 S / 100 M / 65 L)
+   * @param {number} [opts.sizeDiv] — фолбэк-размер камня: делитель min(W,H) (220 XS / 150 S / 100 M / 65 L)
+   * @param {number} [opts.stonePx] — диаметр камня в ПИКСЕЛЯХ ФОТО (из калибровки линейкой); приоритетнее sizeDiv
+   * @param {{x0:number,y0:number,x1:number,y1:number}} [opts.rulerRect] — прямоугольник (в пикселях фото),
+   *        где лежит линейка: он исключается из детекции (цифры/риски — не камни)
    * @param {number} [opts.ratio] — порог радиуса пика в долях minDist (по умолчанию 0.38)
    * @returns {{fx:number, fy:number, fr:number, type:'clear'|'color'}[]}
    */
   detect(src, imgW, imgH, opts) {
     opts = opts || {};
     const sizeDiv = opts.sizeDiv || 100;
+    // Калибровка линейкой: диаметр камня в пикселях исходного фото
+    const stonePxRaw = (typeof opts.stonePx === 'number' && opts.stonePx > 0) ? opts.stonePx : 0;
 
     // 1. Уменьшение изображения до MAX_SIDE (по большей стороне)
     const scale = Math.min(1, this.MAX_SIDE / Math.max(imgW, imgH));
@@ -185,19 +190,44 @@ const Detector = {
         }
       }
 
+      // Линейка в кадре: её цифры/риски дают ложные «камни» (проверено на фото
+      // с зелёной линейкой: 5–10 ложных пиков). Прямоугольник линейки
+      // (в пикселях исходного фото) обнуляем в маске — управляет пользователь
+      // (отметив 2 риски, мы знаем, какая полоса — линейка).
+      if (opts.rulerRect) {
+        const rr = opts.rulerRect;
+        const rx0 = Math.max(0, Math.round(rr.x0 * scale));
+        const ry0 = Math.max(0, Math.round(rr.y0 * scale));
+        const rx1 = Math.min(procW, Math.round(rr.x1 * scale));
+        const ry1 = Math.min(procH, Math.round(rr.y1 * scale));
+        for (let y = ry0; y < ry1; y++) {
+          const row = y * procW;
+          for (let x = rx0; x < rx1; x++) mask.data[row + x] = 0;
+        }
+      }
+
       // 4. Distance Transform → локальные максимумы
       dist = new cv.Mat();
       cv.distanceTransform(mask, dist, cv.DIST_L2, 5);
 
       // minDist — диаметр камня в пикселях рабочего изображения.
-      // sizeDiv: 220 XS / 150 S / 100 M / 65 L.
-      // Пол 2 px — чтобы слайдер «XS» не проваливался в 1 px.
-      const minDist = Math.max(2, Math.round(Math.min(procW, procH) / sizeDiv));
+      // Приоритет: stonePx (калибровка линейкой, px исходного фото) → пересчёт в
+      // рабочий масштаб; иначе фолбэк sizeDiv (220 XS / 150 S / 100 M / 65 L).
+      // Пол 2 px — чтобы фолбэк «XS» не проваливался в 1 px.
+      let minDist;
+      if (stonePxRaw > 0) {
+        minDist = Math.max(2, Math.round(stonePxRaw * scale));
+      } else {
+        minDist = Math.max(2, Math.round(Math.min(procW, procH) / sizeDiv));
+      }
       const ratio = (typeof opts.ratio === 'number' && opts.ratio > 0) ? opts.ratio : this.MIN_RADIUS_RATIO;
       const minRadius = minDist * ratio;
-      // Камень не может быть больше ~1/6 кадра: такие «круги» — это
-      // край лотка/стола/тень, попавшие в маску.
-      const maxRadius = Math.min(procW, procH) / 25;
+      // Потолок радиуса: при калибровке — до ~2.5 диаметров камня (чтобы не резать
+      // крупные камни / макро-снимки), иначе прежний потолок от размера кадра.
+      // (без калибровки берём /25 — он отсекает края лотка/тени)
+      const maxRadius = stonePxRaw > 0
+        ? minDist * 2.5
+        : Math.min(procW, procH) / 25;
 
       kDist = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(minDist, minDist));
       dil = new cv.Mat();

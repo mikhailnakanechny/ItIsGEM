@@ -43,6 +43,20 @@
     eq('coordinates normalized 0..1 (fy)', marks.every(m => m.fy >= 0 && m.fy <= 1), true);
     eq('radius fraction 0 < fr < 1', marks.every(m => m.fr > 0 && m.fr < 1), true);
 
+    // Calibration options: stonePx (px исходного фото) приоритетнее sizeDiv,
+    // rulerRect исключает полосу линейки из детекции
+    const w0 = marks.length;
+    const calMarks = Detector.detect(img, img.naturalWidth, img.naturalHeight, { stonePx: 12 });
+    eq('stonePx option returns marks', calMarks.length > 0, true);
+    eq('stonePx overrides sizeDiv (count differs)', calMarks.length !== w0, true);
+    eq('stonePx marks have fr>0', calMarks.every(m => m.fr > 0), true);
+    // Исключаем верхнюю полосу 15% — детекций должно стать меньше
+    const cut = Detector.detect(img, img.naturalWidth, img.naturalHeight, {
+      rulerRect: { x0: 0, y0: 0, x1: img.naturalWidth, y1: Math.round(img.naturalHeight * 0.15) }
+    });
+    eq('rulerRect excludes top band', cut.length < w0, true);
+    eq('rulerRect marks outside excluded band', cut.every(m => m.fy > 0.15), true);
+
     // Memory leak check: 5 consecutive detect() runs, wasm heap must not grow
     const heapBefore = cv.HEAPU8.length;
     for (let i = 0; i < 5; i++) Detector.detect(img, img.naturalWidth, img.naturalHeight);

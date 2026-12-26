@@ -69,11 +69,15 @@
         <button id="btn-auto" class="action-btn auto-btn" title="Авто-распознавание камней">
           🤖 Авто
         </button>
-        <label class="size-control" title="Размер камня для авто-распознавания">
+        <label class="size-control" title="Фолбэк: размер камня для авто-распознавания (если линейку не отметили)">
           <span class="size-label">Stone size</span>
           <input type="range" id="stone-size" min="0" max="3" step="1" value="2" />
           <span id="stone-size-label" class="size-value">M</span>
         </label>
+        <button id="btn-ruler" class="action-btn ruler-btn" title="Калибровка масштаба по линейке: 2 тапа по рискам">
+          📏 Линейка
+        </button>
+        <span id="ruler-info" class="ruler-info hidden"></span>
         <button id="btn-export" class="action-btn export-btn" title="Картинка с контурами камней" disabled>
           🖼 Контуры
         </button>
@@ -132,6 +136,7 @@
   <script src="js/detector.js"></script>
   <script src="js/camera.js"></script>
   <script src="js/canvas.js"></script>
+  <script src="js/ruler.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

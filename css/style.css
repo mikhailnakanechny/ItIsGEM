@@ -452,3 +452,21 @@ body {
   width: 70px;
   accent-color: var(--accent);
 }
+
+/* ---- Ruler calibration ---- */
+.action-btn.ruler-btn {
+  background: #1b5e20;
+  color: #e8f5e9;
+  box-shadow: 0 0 12px rgba(0,200,83,0.35);
+}
+.ruler-info {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--radius);
+  background: rgba(0,200,83,0.15);
+  color: #00c853;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}

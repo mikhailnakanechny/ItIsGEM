@@ -15,6 +15,10 @@ const Canvas = {
   offsetX: 0,
   offsetY: 0,
 
+  // Режим калибровки по линейке (2 тапа по рискам)
+  rulerMode: false,
+  _rulerFirst: null,
+
   init() {
     this.canvas = document.getElementById('overlay-canvas');
     this.ctx = this.canvas.getContext('2d');
@@ -62,6 +66,38 @@ const Canvas = {
 
     // Рисуем метки
     Counter.marks.forEach((m, i) => this._drawMark(m, i));
+
+    // Калибровка по линейке: показываем отмеченные риски/отрезок
+    if (this.photoW > 0 && typeof Ruler !== 'undefined') {
+      const p1 = Ruler.p1, p2 = Ruler.p2;
+      if (p1 || p2 || this._rulerFirst) {
+        const toScreen = (p) => ({
+          x: p.x * this.scaleX + this.offsetX,
+          y: p.y * this.scaleY + this.offsetY,
+        });
+        const a = this._rulerFirst || p1;
+        const b = p2;
+        if (a && b) {
+          const sa = toScreen(a), sb = toScreen(b);
+          this.ctx.strokeStyle = '#00c853';
+          this.ctx.lineWidth = 2;
+          this.ctx.setLineDash([6, 4]);
+          this.ctx.beginPath();
+          this.ctx.moveTo(sa.x, sa.y);
+          this.ctx.lineTo(sb.x, sb.y);
+          this.ctx.stroke();
+          this.ctx.setLineDash([]);
+        }
+        for (const p of [a, b]) {
+          if (!p) continue;
+          const s = toScreen(p);
+          this.ctx.fillStyle = '#00c853';
+          this.ctx.beginPath();
+          this.ctx.arc(s.x, s.y, 6, 0, Math.PI * 2);
+          this.ctx.fill();
+        }
+      }
+    }
   },
 
   /* ---------- Очистка ---------- */
@@ -115,6 +151,31 @@ const Canvas = {
     const imgY = (cy - this.offsetY) / this.scaleY;
     const fx = imgX / this.photoW;
     const fy = imgY / this.photoH;
+
+    // Режим калибровки: 2 тапа по рискам линейки (не добавляют камни)
+    if (this.rulerMode) {
+      const p = { x: imgX, y: imgY };
+      if (!this._rulerFirst) {
+        this._rulerFirst = p;
+        if (window.Ruler) Ruler.p1 = p;
+        if (window.Toast) Toast.show('📏 Отметьте вторую риску линейки');
+      } else {
+        if (window.Ruler) {
+          Ruler.setPoints(this._rulerFirst, p);
+          // Спросить, какое расстояние между рисками (мм) — по умолчанию 50
+          const mmInput = prompt('Расстояние между рисками, мм:', String(Ruler.mm || 50));
+          if (mmInput !== null) Ruler.setMm(mmInput);
+          const px = Ruler.pxPerMm;
+          if (window.Toast) Toast.show('📏 ' + px.toFixed(2) + ' px/мм (между рисками ' + Ruler.mm + ' мм)');
+        }
+        this._rulerFirst = null;
+        this.rulerMode = false;
+        document.dispatchEvent(new CustomEvent('ruler:calibrated'));
+      }
+      this.redraw();
+      if (navigator.vibrate) navigator.vibrate(15);
+      return;
+    }
 
     // Тап по существующей метке удаляет её (ложные срабатывания авто-детекции).
     // Радиус попадания — max(0.025, fr * 1.3) в долях min(photoW, photoH).

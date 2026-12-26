@@ -53,7 +53,7 @@
 | PWA | `manifest.json` + Service Worker + icons |
 | Hosting | GitHub Pages (HTTPS) |
 | CI/CD | GitHub Actions (`deploy.yml`) — push to `main` auto-deploys |
-| Tests | 7 pages in `tests/detect/` — 100 assertions |
+| Tests | 7 pages in `tests/detect/` — 111 assertions |
 
 ---
 
@@ -86,9 +86,18 @@ pipeline that works under warm or cool lighting and on any tray color:
    saturation > 45, otherwise `clear` (◇)
 6. All OpenCV matrices are deleted in `finally` (no wasm memory leaks)
 
-The **Stone size** slider next to the Auto button tunes the splitting for
-tiny melee (XS, divisor 220 → smallest minDist) vs larger stones (L,
-divisor 65 → largest minDist).
+### Scale calibration with a ruler (recommended)
+
+Put a physical ruler in the frame next to the stones. Press **📏 Ruler**,
+tap two ruler ticks (e.g. 0 and 50), enter the distance in mm — the app
+computes **px per mm** and:
+
+- excludes the ruler band from detection (its digits/ticks are not stones)
+- auto-sizes the detector from the found stones (median radius) and shows
+  the average stone diameter in mm in the toast
+- the **Stone size** slider (XS/S/M/L → divisor 220/150/100/65) remains as a
+  **fallback** when no ruler calibration is done
+
 The frame border (tray edge / table) is masked out, and oversized blobs are
 ignored, so edges don't produce false circles.
 
@@ -128,6 +137,7 @@ ItIsGEM/
 │   ├── toast.js          # Toast notifications
 │   ├── counter.js        # Counters + undo + mode (event bus)
 │   ├── detector.js       # OpenCV.js auto-detection
+│   ├── ruler.js          # Ruler scale calibration (px/mm)
 │   ├── camera.js         # Camera access + photo capture
 │   ├── canvas.js         # Canvas marking, redraw, export image
 │   └── app.js            # Entry point, buttons, modals, history
