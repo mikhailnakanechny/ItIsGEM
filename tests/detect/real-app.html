@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Real app: capture→auto→export</title></head>
+<body style="margin:0">
+<pre id="out">running...</pre>
+<script>
+(async function(){
+  const out = document.getElementById('out');
+  const LINES = [];
+  function L(s){ LINES.push(s); out.textContent = LINES.join('\n'); out.setAttribute('data-res', LINES.join(' | ')); }
+  let pass=0, fail=0;
+  function eq(name, got, exp){
+    const ok = JSON.stringify(got) === JSON.stringify(exp);
+    if (ok) pass++; else fail++;
+    L((ok?'PASS ':'FAIL ') + name + (ok?'':': got '+JSON.stringify(got)+' expected '+JSON.stringify(exp)));
+  }
+  function wait(ms){ return new Promise(r => setTimeout(r, ms)); }
+  try {
+    // 1. build main app DOM from index.html (incl. link to css)
+    const html = await (await fetch('../../index.html')).text();
+    document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="../../css/style.css">');
+    const body = html.match(/<body>([\s\S]*)<\/body>/)[1].replace(/<script[\s\S]*?<\/script>/g, '');
+    document.body.insertAdjacentHTML('beforeend', body);
+
+    // 2. mock camera: video with the real gem photo as a "frame"
+    const frameImg = new Image();
+    frameImg.src = '../telegram-cloud-photo-size-2-5296576196990675114-y.jpg';
+    await new Promise((r, j) => { frameImg.onload = r; frameImg.onerror = j; });
+
+    navigator.mediaDevices = { getUserMedia: async () => ({ getTracks: () => [], getVideoTracks: () => [] }) };
+
+    // 3. load scripts (same order as index.html)
+    for (const s of ['../../js/storage.js','../../js/toast.js','../../js/counter.js','../../js/detector.js','../../js/camera.js','../../js/canvas.js','../../js/app.js']) {
+      await new Promise((res, rej) => { const el = document.createElement('script'); el.src = s; el.onload = res; el.onerror = rej; document.head.appendChild(el); });
+    }
+    document.dispatchEvent(new Event('DOMContentLoaded'));
+    await wait(300);
+
+    // 4. replace video element's drawable pixels: make Canvas.drawImage(video) work
+    //    drawImage(video) needs a real video; use an <img> with the same shape as video:
+    //    simplest: override video element with an image? Instead, monkey-patch Camera.capture's canvas draw:
+    //    we call the real capture but provide a stub video-like object via Object.defineProperty on video.
+    const video = document.getElementById('camera-feed');
+    const fake = { videoWidth: frameImg.naturalWidth, videoHeight: frameImg.naturalHeight, style: {} };
+    // make drawImage(video) render frameImg: temporary canvas trick — patch HTMLCanvasElement.prototype? Too invasive.
+    // Instead call Canvas.onPhotoReady with the decoded image AND simulate the hasPhoto flag:
+    Camera.$photoImg.src = frameImg.src;
+    await Camera.$photoImg.decode();
+    document.getElementById('photo-preview').classList.remove('hidden');
+    Camera.hasPhoto = true;
+    Camera.$btnCapture.textContent = '📷 Новый снимок';
+    Canvas.onPhotoReady(Camera.$photoImg, frameImg.naturalWidth, frameImg.naturalHeight);
+    eq('photo in canvas', !!Canvas.photoImg, true);
+
+    // 5. click 🤖 Авто (real button handler in app.js)
+    document.getElementById('btn-auto').click();
+    for (let i = 0; i < 300 && Counter.marks.length === 0; i++) await wait(100);
+    await wait(300);
+    eq('auto detect found gems', Counter.marks.length > 100, true);
+    L('INFO marks=' + Counter.marks.length + ' clear=' + Counter.getCounts().clear + ' color=' + Counter.getCounts().color);
+    eq('toast shown?', document.querySelectorAll('.toast').length > 0, true);
+
+    // 6. export button now enabled → open modal
+    eq('btn-export enabled', document.getElementById('btn-export').disabled, false);
+    document.getElementById('btn-export').click();
+    eq('export modal visible', document.getElementById('export-modal').classList.contains('hidden'), false);
+    const src = document.getElementById('export-img').src;
+    eq('export image dataURL', src.startsWith('data:image/jpeg'), true);
+    L('INFO export img len=' + src.length);
+
+    // 7. close, then reset
+    document.getElementById('btn-close-export').click();
+    window.confirm = () => true;
+    document.getElementById('btn-reset').click();
+    eq('reset after auto', Counter.marks.length, 0);
+
+    L('RESULT: pass=' + pass + ' fail=' + fail);
+  } catch(e) {
+    fail++;
+    L('EXCEPTION: ' + (e && e.stack ? e.stack.slice(0,400) : e));
+    L('RESULT: pass=' + pass + ' fail=' + fail);
+  }
+})();
+</script>
+</body></html>

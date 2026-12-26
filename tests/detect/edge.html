@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body>
+<pre id="out">running...</pre>
+<script src="../../js/storage.js"></script>
+<script src="../../js/toast.js"></script>
+<script src="../../js/counter.js"></script>
+<script src="../../js/canvas.js"></script>
+<script src="../../js/detector.js"></script>
+<script>
+const out = document.getElementById('out');
+const LINES = [];
+function L(s){ LINES.push(s); out.textContent = LINES.join('\n'); out.setAttribute('data-res', LINES.join(' | ')); }
+let pass=0, fail=0;
+function eq(name, got, exp){
+  const ok = JSON.stringify(got) === JSON.stringify(exp);
+  if (ok) pass++; else fail++;
+  L((ok?'PASS ':'FAIL ') + name + (ok?'':': got '+JSON.stringify(got)+' expected '+JSON.stringify(exp)));
+}
+function wait(ms){ return new Promise(r => setTimeout(r, ms)); }
+
+(async function(){
+  try {
+    const fixture = document.createElement('div');
+    fixture.innerHTML = `
+      <div id="camera-container" style="width:320px;height:240px;position:relative">
+        <canvas id="overlay-canvas"></canvas>
+      </div>
+      <div id="empty-state"></div>
+      <span id="clear-count">0</span><span id="color-count">0</span><span id="total-count">0</span>
+      <button id="btn-clear-mode"></button><button id="btn-color-mode"></button><button id="btn-undo" disabled></button>`;
+    document.body.appendChild(fixture);
+
+    Counter.init(); Canvas.init();
+
+    // --- no photo: tap should do nothing
+    const before = Counter.marks.length;
+    const ev = new PointerEvent('pointerdown', { clientX: 100, clientY: 100, bubbles: true });
+    Canvas.canvas.dispatchEvent(ev);
+    eq('tap without photo ignored', Counter.marks.length, before);
+
+    // --- export without photo returns null
+    eq('export without photo → null', Canvas.exportImage(), null);
+
+    // --- pointerdown on canvas with no photo: no exception
+    eq('no exception without photo', true, true);
+
+    // --- marks without photo: exportImage returns null
+    Counter.addMark(0.5, 0.5, 5);
+    eq('exportImage null when no photo', Canvas.exportImage(), null);
+    Counter.reset();
+
+    // --- no marks: counts zero
+    eq('no marks total 0', Counter.getCounts().total, 0);
+    eq('hasMarks false', Counter.hasMarks(), false);
+
+    // --- undo on empty: no exception
+    Counter.undo();
+    eq('undo on empty safe', Counter.getCounts().total, 0);
+
+    // --- counter modes
+    Counter.setMode('color');
+    eq('mode color set', Counter.currentMode, 'color');
+    Counter.setMode('clear');
+    eq('mode clear set', Counter.currentMode, 'clear');
+    // invalid mode → sets whatever
+    Counter.setMode('junk');
+    eq('mode junk accepted (no validation, current behavior)', Counter.currentMode, 'junk');
+    Counter.setMode('clear');
+
+    // --- rapid double add (should count 2)
+    Counter.reset();
+    Counter.addMark(0.1, 0.1, 2);
+    Counter.addMark(0.1, 0.1, 2);
+    eq('two rapid marks both added', Counter.getCounts().total, 2);
+
+    // --- negative/large coords (tap outside image bounds? no validation)
+    Counter.reset();
+    Counter.addMark(-0.5, 1.5, 3);
+    eq('out-of-range mark accepted', Counter.getCounts().total, 1);
+    Counter.reset();
+
+    // --- storage: corrupt data
+    localStorage.setItem('itisgem_history', '{not json');
+    eq('corrupt storage → []', Storage.getAll(), []);
+    Storage.clear();
+
+    // --- storage: 100+ entries capped
+    for (let i = 0; i < 105; i++) Storage.save({ clear: i, color: 1 });
+    eq('storage capped at 100', Storage.getAll().length, 100);
+    Storage.clear();
+
+    // --- empty storage
+    eq('storage empty', Storage.getAll(), []);
+
+    L('RESULT: pass=' + pass + ' fail=' + fail);
+  } catch(e) {
+    fail++;
+    L('EXCEPTION: ' + (e && e.stack ? e.stack.slice(0,300) : e));
+    L('RESULT: pass=' + pass + ' fail=' + fail);
+  }
+})();
+</script>
+</body></html>

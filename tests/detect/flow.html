@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Full flow (in-page)</title></head>
+<body style="margin:0">
+<pre id="out">running...</pre>
+<script src="../../js/storage.js"></script>
+<script src="../../js/toast.js"></script>
+<script src="../../js/counter.js"></script>
+<script src="../../js/canvas.js"></script>
+<script src="../../js/detector.js"></script>
+<script>
+// full flow with real photo, real modules (no iframe — same lexical scope)
+const out = document.getElementById('out');
+const LINES = [];
+function L(s){ LINES.push(s); out.textContent = LINES.join('\n'); out.setAttribute('data-res', LINES.join(' | ')); }
+let pass=0, fail=0;
+function eq(name, got, exp){
+  const ok = JSON.stringify(got) === JSON.stringify(exp);
+  if (ok) pass++; else fail++;
+  L((ok?'PASS ':'FAIL ') + name + (ok?'':': got '+JSON.stringify(got)+' expected '+JSON.stringify(exp)));
+}
+function wait(ms){ return new Promise(r => setTimeout(r, ms)); }
+
+(async function(){
+  try {
+    // build the test page DOM the modules expect
+    const fixture = document.createElement('div');
+    fixture.innerHTML = `
+      <div id="camera-container" style="width:420px;height:320px;position:relative">
+        <canvas id="overlay-canvas"></canvas>
+        <img id="test-image" style="display:none">
+      </div>
+      <div id="empty-state"></div>
+      <span id="clear-count">0</span><span id="color-count">0</span><span id="total-count">0</span>
+      <button id="btn-clear-mode"></button><button id="btn-color-mode"></button><button id="btn-undo" disabled></button>
+      <button id="btn-auto"></button><button id="btn-export-test" disabled></button>`;
+    document.body.appendChild(fixture);
+
+    // load photo
+    const img = document.getElementById('test-image');
+    img.src = '../telegram-cloud-photo-size-2-5296576196990675114-y.jpg';
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
+
+    Counter.init(); Canvas.init();
+    Canvas.onPhotoReady(img, img.naturalWidth, img.naturalHeight);
+
+    eq('photo dims', [Canvas.photoW, Canvas.photoH], [1280, 960]);
+    eq('no marks initially', Counter.getCounts().total, 0);
+    eq('export button disabled initially', document.getElementById('btn-export-test').disabled, true);
+
+    // ---- 1. AUTO DETECT (same code path as app.js, using Detector) ----
+    await Detector.init();
+    const marks = Detector.detect(img, img.naturalWidth, img.naturalHeight);
+    marks.forEach(m => { Counter.currentMode = m.type; Counter.addMark(m.fx, m.fy, m.r); });
+    eq('auto detect found >100', marks.length > 100, true);
+    L('INFO auto marks=' + marks.length);
+    eq('all detected are color', Counter.getCounts().clear, 0);
+    eq('detection radius carried', Counter.marks[0].r > 0, true);
+
+    // ---- 2. MANUAL ADD (user adds missed gem) ----
+    const before = Counter.marks.length;
+    Counter.currentMode = 'clear';
+    Counter.addMark(0.5, 0.5, 6);
+    eq('manual add +1', Counter.marks.length, before + 1);
+    eq('clear count 1', Counter.getCounts().clear, 1);
+    eq('header UI updated', document.getElementById('clear-count').textContent, '1');
+
+    // ---- 3. UNDO ----
+    Counter.undo();
+    eq('undo removes manual', Counter.marks.length, before);
+    eq('clear back to 0', Counter.getCounts().clear, 0);
+
+    // ---- 4. EXPORT ----
+    const expC = Canvas.exportImage();
+    eq('export dims = photo dims', [expC.width, expC.height], [1280, 960]);
+    const d = expC.getContext('2d').getImageData(0, 0, expC.width, expC.height).data;
+    let pink = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const r=d[i], g=d[i+1], b=d[i+2];
+      if (r > 200 && g < 160 && b > 120 && b < 200) pink++;
+    }
+    eq('export has pink contours', pink > 500, true);
+    L('INFO pink px=' + pink);
+
+    // ---- 5. EXPORT RESIZE / RELOAD ----
+    // simulate resize: marks must stay in place (fractions)
+    Canvas._resize();
+    eq('marks survive resize', Counter.marks.length, before);
+
+    L('RESULT: pass=' + pass + ' fail=' + fail);
+  } catch(e) {
+    fail++;
+    L('EXCEPTION: ' + (e && e.stack ? e.stack.slice(0,300) : e));
+    L('RESULT: pass=' + pass + ' fail=' + fail);
+  }
+})();
+</script>
+</body></html>

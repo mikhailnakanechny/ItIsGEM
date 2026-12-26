@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Main app flow</title></head>
+<body style="margin:0">
+<pre id="out">running...</pre>
+<script>
+// Simulate main index.html: load its DOM via iframe-less approach — fetch html, inject scripts?
+// Instead: open main index.html directly and run a script via injected <script> with hash? 
+// Simplest approach: load main page in an iframe and interact with it via its own test hooks —
+// but app.js uses DOMContentLoaded and modules are lexical. So instead: use a "query" copy
+// of environment: create the same DOM structure inline (from index.html) then load scripts.
+(async function(){
+  const out = document.getElementById('out');
+  const LINES = [];
+  function L(s){ LINES.push(s); out.textContent = LINES.join('\n'); out.setAttribute('data-res', LINES.join(' | ')); }
+  let pass=0, fail=0;
+  function eq(name, got, exp){
+    const ok = JSON.stringify(got) === JSON.stringify(exp);
+    if (ok) pass++; else fail++;
+    L((ok?'PASS ':'FAIL ') + name + (ok?'':': got '+JSON.stringify(got)+' expected '+JSON.stringify(exp)));
+  }
+  function wait(ms){ return new Promise(r => setTimeout(r, ms)); }
+  try {
+    // 1. fetch index.html, extract body markup, inject
+    const html = await (await fetch('../../index.html')).text();
+    const body = html.match(/<body>([\s\S]*)<\/body>/)[1].replace(/<script[\s\S]*?<\/script>/g, '');
+    // body is <body>...</body> — put inside a wrapper so html/head from index not included
+    document.body.insertAdjacentHTML('beforeend', body);
+    // 2. fake getUserMedia so Camera.start() resolves silently
+    navigator.mediaDevices = { getUserMedia: async () => ({ getTracks: () => [], getVideoTracks: () => [] }) };
+    // 3. load scripts in the same order as index.html
+    for (const s of ['../../js/storage.js','../../js/toast.js','../../js/counter.js','../../js/detector.js','../../js/camera.js','../../js/canvas.js','../../js/app.js']) {
+      await new Promise((res, rej) => { const el = document.createElement('script'); el.src = s; el.onload = res; el.onerror = rej; document.head.appendChild(el); });
+    }
+    // 4. fire DOMContentLoaded manually? app.js registers handler at load time (already fired).
+    //    So call App.init() manually (idempotent? no — so call once).
+    L('INFO overlay-canvas exists: ' + !!document.getElementById('overlay-canvas'));
+    L('INFO clear-mode exists: ' + !!document.getElementById('btn-clear-mode'));
+    L('INFO has clear-active: ' + document.getElementById('btn-clear-mode').className);
+    document.dispatchEvent(new Event('DOMContentLoaded'));
+    await wait(300);
+
+    eq('app initialized: counter DOM wired', document.getElementById('clear-count').textContent, '0');
+    eq('mode clear active', document.getElementById('btn-clear-mode').classList.contains('clear-active'), true);
+    eq('btn-export exists', !!document.getElementById('btn-export'), true);
+    eq('btn-export disabled (no marks)', document.getElementById('btn-export').disabled, true);
+    eq('export modal hidden', document.getElementById('export-modal').classList.contains('hidden'), true);
+
+    // 5. feed a photo via Canvas.onPhotoReady (as if captured)
+    const img = new Image(); img.src = '../telegram-cloud-photo-size-2-5296576196990675114-y.jpg';
+    await new Promise((r, j) => { img.onload = r; img.onerror = j; });
+    Canvas.onPhotoReady(img, img.naturalWidth, img.naturalHeight);
+    eq('canvas has photo', !!Canvas.photoImg, true);
+
+    // 6. add a mark → btn-export enabled via counter:changed
+    Counter.addMark(0.5, 0.5, 5);
+    eq('btn-export enabled after mark', document.getElementById('btn-export').disabled, false);
+
+    // 7. open export modal via button
+    document.getElementById('btn-export').click();
+    eq('export modal shown', document.getElementById('export-modal').classList.contains('hidden'), false);
+    eq('export img has src', document.getElementById('export-img').src.startsWith('data:image'), true);
+
+    // 8. download button does not throw (blob path)
+    document.getElementById('btn-download').click();
+    await wait(200);
+
+    // 9. close modal
+    document.getElementById('btn-close-export').click();
+    eq('export modal closed', document.getElementById('export-modal').classList.contains('hidden'), true);
+
+    // 10. «Подсчёт» button saves to history
+    localStorage.removeItem('itisgem_history');
+    document.getElementById('btn-calc').click();
+    await wait(100);
+    eq('calc saved to history', Storage.getAll().length, 1);
+
+    // 11. «Сброс» clears (confirm auto-accepted below)
+    window.confirm = () => true;
+    document.getElementById('btn-reset').click();
+    eq('reset cleared marks', Counter.marks.length, 0);
+    eq('btn-export disabled after reset', document.getElementById('btn-export').disabled, true);
+
+    L('RESULT: pass=' + pass + ' fail=' + fail);
+  } catch(e) {
+    fail++;
+    L('EXCEPTION: ' + (e && e.stack ? e.stack.slice(0,400) : e));
+    L('RESULT: pass=' + pass + ' fail=' + fail);
+  }
+})();
+</script>
+</body></html>

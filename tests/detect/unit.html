@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Unit tests</title></head>
+<body>
+<pre id="out">running...</pre>
+
+<span id="clear-count">0</span>
+<span id="color-count">0</span>
+<span id="total-count">0</span>
+<button id="btn-clear-mode"></button>
+<button id="btn-color-mode"></button>
+<button id="btn-undo"></button>
+<div id="empty-state"></div>
+
+<script src="../../js/storage.js"></script>
+<script src="../../js/counter.js"></script>
+<script src="../../js/detector.js"></script>
+<script>
+(function () {
+  const out = document.getElementById('out');
+  const lines = [];
+  let pass = 0, fail = 0;
+
+  function render() {
+    out.textContent = lines.join('\n');
+    out.setAttribute('data-res', lines.join(' | '));
+  }
+  function L(s) { lines.push(s); render(); }
+  function eq(name, got, exp) {
+    const ok = JSON.stringify(got) === JSON.stringify(exp);
+    if (ok) { pass++; lines.push('PASS ' + name); }
+    else { fail++; lines.push('FAIL ' + name + ': got ' + JSON.stringify(got) + ' expected ' + JSON.stringify(exp)); }
+    render();
+  }
+
+  try {
+    Counter.init();
+
+    eq('initial counts', Counter.getCounts(), { clear: 0, color: 0, total: 0 });
+    eq('initial mode', Counter.currentMode, 'clear');
+    // (undone-state checked after first marks below; HTML attr not in this mini-DOM)
+
+    Counter.addMark(0.1, 0.2, 3);
+    eq('one clear mark', Counter.getCounts(), { clear: 1, color: 0, total: 1 });
+    eq('mark r stored', Counter.marks[0].r, 3);
+    eq('undo enabled after mark', document.getElementById('btn-undo').disabled, false);
+    eq('empty state hidden after mark', document.getElementById('empty-state').classList.contains('hidden'), true);
+
+    Counter.setMode('color');
+    Counter.addMark(0.3, 0.4);
+    eq('one color mark', Counter.getCounts(), { clear: 1, color: 1, total: 2 });
+    eq('r defaults to 0 (manual)', Counter.marks[1].r, 0);
+
+    Counter.undo();
+    eq('after undo', Counter.getCounts(), { clear: 1, color: 0, total: 1 });
+
+    Counter.reset();
+    eq('after reset', Counter.getCounts(), { clear: 0, color: 0, total: 0 });
+    eq('hasMarks false', Counter.hasMarks(), false);
+    eq('empty state shown after reset', document.getElementById('empty-state').classList.contains('hidden'), false);
+
+    // --- Storage ---
+    Storage.clear();
+    eq('storage empty initially', Storage.getAll(), []);
+    Storage.save({ clear: 2, color: 3 });
+    let h = Storage.getAll();
+    eq('storage one entry', h.length, 1);
+    eq('storage counts', [h[0].clear, h[0].color, h[0].total], [2, 3, 5]);
+    Storage.save({ clear: 10, color: 0 });
+    eq('storage prepends new', Storage.getAll()[0].clear, 10);
+    eq('storage keeps both', Storage.getAll().length, 2);
+    Storage.clear();
+    eq('storage cleared', Storage.getAll().length, 0);
+
+    // --- Detector helpers ---
+    const dupMarks = [
+      { fx: 0.5, fy: 0.5, type: 'color', r: 5 },
+      { fx: 0.5001, fy: 0.5001, type: 'color', r: 5 },
+      { fx: 0.6, fy: 0.5, type: 'color', r: 5 },
+    ];
+    eq('dedupe drops 1', Detector._dedupe(dupMarks, 6, 1280).length, 2);
+    eq('dedupe keeps far ones', Detector._dedupe(dupMarks, 2, 1280).length, 2); // 0.5001 dups 0.5; 0.6 stays
+    eq('summarize all color', Detector.summarize(dupMarks), { color: 3, clear: 0, total: 3 });
+    eq('summarize mixed', Detector.summarize([{ type: 'clear' }, { type: 'color' }, { type: 'clear' }]), { color: 1, clear: 2, total: 3 });
+
+    // --- Event bus ---
+    let events = 0;
+    document.addEventListener('counter:changed', () => events++);
+    Counter.addMark(0.07, 0.07);
+    eq('counter:changed fired', events, 1);
+    Counter.undo();
+    eq('counter:changed on undo', events, 2);
+  } catch (e) {
+    fail++;
+    lines.push('EXCEPTION: ' + (e && e.stack ? e.stack : e));
+    render();
+  }
+
+  lines.push('RESULT: pass=' + pass + ' fail=' + fail);
+  render();
+})();
+</script>
+</body>
+</html>
