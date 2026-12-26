@@ -75,14 +75,16 @@ ItIsGEM/
 
 1. **Уменьшение**: `cv.resize` до `max(W,H) ≤ 1024` (INTER_AREA);
    координаты результата — доли `fx/fy = x/W, y/H`
-2. **Фон**: медиана LAB по сетке 12×10 точек изображения (устойчиво,
-   даже если углы — стол/дерево)
+2. **Фон**: медиана LAB по **внешнему кольцу** кадра (отступ 5%–20% от
+   краёв) — там всегда виден лоток/ткань, плотная куча в центре не сбивает фон
 3. **Маска**: `ΔE = sqrt(dL² + da² + db²)` от фона в LAB (`absdiff` +
    `magnitude`), Gaussian blur 3×3, порог Otsu (`min 18`),
-   `morphologyEx` open(3×3) + close(3×3)
+   `morphologyEx` open(3×3) + close(3×3); `MORPH_TOPHAT` (15×15) по каналу L
+   добавляет блики граней, OR в маску
 4. **Пики**: `cv.distanceTransform(mask, dist, DIST_L2, 5)`; dilate карты
    эллипсом `minDist` и оставить пиксели `dist === dilated` и
-   `dist ≥ minDist × 0.38`; `minDist = min(W,H) / sizeDiv`
+   `dist ≥ minDist × MIN_RADIUS_RATIO` (0.38; переопределяется
+   `detect(img, w, h, { ratio })`); `minDist = min(W,H) / sizeDiv`
    (220/150/100/65 — слайдер Stone size). Полоса краёв кадра маскируется,
    `r > min(W,H)/25` отбрасывается (край лотка/стола)
 5. **Классификация**: chroma `sqrt((a−128)² + (b−128)²) > 22` или HSV `S > 45`
@@ -93,7 +95,7 @@ ItIsGEM/
 ## Тап по существующей метке
 
 `canvas._handleTap` сначала проверяет `_findMarkAt(fx, fy)` — радиус попадания
-`max(0.025, fr × 1.3)` в долях `min(W,H)`. Попал по метке → удаление
+`max(fr × 1.4, 18 CSS px)` — пальцем надёжно попадать в плотной куче. Попал по метке → удаление
 (`Counter.removeMark(index)`); мимо → новая ручная метка. `Counter.undoStack`
 хранит `{action:'add'|'remove'}` — **Отмена** отменяет оба действия по порядку.
 

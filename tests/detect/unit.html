@@ -98,11 +98,16 @@
       { fx: 0.5001, fy: 0.5001, type: 'color', r: 5 },
       { fx: 0.6, fy: 0.5, type: 'color', r: 5 },
     ];
-    eq('dedupe drops 1', Detector._dedupe(dupMarks, 6, 1280).length, 2);
-    eq('dedupe uses imgH for dy', Detector._dedupe([{fx:0.5,fy:0.5},{fx:0.5,fy:0.5001},{fx:0.5,fy:0.503}], 6, 1280, 960).length, 1);
-    eq('dedupe keeps far ones', Detector._dedupe(dupMarks, 2, 1280).length, 2); // 0.5001 dups 0.5; 0.6 stays
     eq('summarize all color', Detector.summarize(dupMarks), { color: 3, clear: 0, total: 3 });
     eq('summarize mixed', Detector.summarize([{ type: 'clear' }, { type: 'color' }, { type: 'clear' }]), { color: 1, clear: 2, total: 3 });
+
+    // --- Undo stack cap ---
+    Counter.reset();
+    for (let i = 0; i < 80; i++) Counter.addMark(0.01 * (i % 90), 0.01, 1, 0.01, 'color');
+    eq('undo stack capped at MAX_UNDO', Counter.undoStack.length, 50);
+    eq('undo stack cap = 50', Counter.MAX_UNDO, 50);
+    Counter.reset();
+    eq('reset clears undo stack', Counter.undoStack.length, 0);
 
     // --- Event bus ---
     let events = 0;

@@ -24,6 +24,9 @@ const Detector = {
   // Минимальный порог ΔE (иначе пустой лоток даёт шум)
   MIN_DELTA: 18,
 
+  // Пик считается центром камня, если его радиус ≥ minDist × это
+  MIN_RADIUS_RATIO: 0.38,
+
   /**
    * Загрузить OpenCV.js (один раз).
    * Защищено таймаутом: если CDN недоступен / wasm не стартовал,
@@ -87,6 +90,7 @@ const Detector = {
    * @param {number} imgH — высота фото
    * @param {object} [opts]
    * @param {number} [opts.sizeDiv] — размер камня: делитель min(W,H) (220 XS / 150 S / 100 M / 65 L)
+   * @param {number} [opts.ratio] — порог радиуса пика в долях minDist (по умолчанию 0.38)
    * @returns {{fx:number, fy:number, fr:number, type:'clear'|'color'}[]}
    */
   detect(src, imgW, imgH, opts) {
@@ -155,9 +159,8 @@ const Detector = {
       // (cv.threshold в этой сборке возвращает int; при ошибке — ноль.)
       bin = new cv.Mat();
       const otsu = cv.threshold(blur, bin, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
-      let thr = Math.max(this.MIN_DELTA, (typeof otsu === 'number' && isFinite(otsu) && otsu > 0) ? otsu : this.MIN_DELTA);
-      if (opts.forceThr) thr = opts.forceThr;
-      if (!(typeof otsu === 'number' && isFinite(otsu) && otsu >= thr) || opts.forceThr) {
+      const thr = Math.max(this.MIN_DELTA, (typeof otsu === 'number' && isFinite(otsu) && otsu > 0) ? otsu : this.MIN_DELTA);
+      if (!(typeof otsu === 'number' && isFinite(otsu) && otsu >= thr)) {
         cv.threshold(blur, bin, thr, 255, cv.THRESH_BINARY);
       }
       this._lastThreshold = thr;
@@ -168,6 +171,29 @@ const Detector = {
       cv.morphologyEx(bin, opened, cv.MORPH_OPEN, kOpen);
       mask = new cv.Mat();
       cv.morphologyEx(opened, mask, cv.MORPH_CLOSE, kOpen);
+
+      // TOPHAT по каналу L — яркие блики граней бесцветных камней.
+      // На светлом/нейтральном фоне ΔE может быть мал, но блики торчат
+      // ярче локального фона → добавляем их к маске (OR).
+      let kTop = null, tophat = null, topBin = null;
+      try {
+        kTop = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(15, 15));
+        tophat = new cv.Mat();
+        cv.morphologyEx(chanL, tophat, cv.MORPH_TOPHAT, kTop);
+        topBin = new cv.Mat();
+        cv.threshold(tophat, topBin, 28, 255, cv.THRESH_BINARY);
+        const kSmall = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(3, 3));
+        const topOpen = new cv.Mat();
+        cv.morphologyEx(topBin, topOpen, cv.MORPH_OPEN, kSmall);
+        cv.bitwise_or(mask, topOpen, mask);
+        topOpen.delete(); kSmall.delete();
+      } catch (e) {
+        // TOPHAT не критичен — продолжаем без него
+      } finally {
+        if (kTop) kTop.delete();
+        if (tophat) tophat.delete();
+        if (topBin) topBin.delete();
+      }
 
       // Край кадра (лоток/стол/тень) — не камни. Обнуляем полосу у рамки,
       // иначе край даёт «огромные» круги через Distance Transform.
@@ -190,7 +216,8 @@ const Detector = {
       // sizeDiv: 220 XS / 150 S / 100 M / 65 L.
       // Пол 2 px — чтобы слайдер «XS» не проваливался в 1 px.
       const minDist = Math.max(2, Math.round(Math.min(procW, procH) / sizeDiv));
-      const minRadius = minDist * (this._ratio || 0.38);
+      const ratio = (typeof opts.ratio === 'number' && opts.ratio > 0) ? opts.ratio : this.MIN_RADIUS_RATIO;
+      const minRadius = minDist * ratio;
       // Камень не может быть больше ~1/6 кадра: такие «круги» — это
       // край лотка/стола/тень, попавшие в маску.
       const maxRadius = Math.min(procW, procH) / 25;
@@ -253,25 +280,33 @@ const Detector = {
   },
 
   /**
-   * Оценка цвета фона: медиана LAB по сетке точек изображения.
-   * Углы кадра могут быть НЕ фоном (стол, тень, руки) — поэтому берём
-   * равномерную сетку и медиану (устойчив к камням, занимающим <50% площади).
-   * Дополнительно для тонких случаев: если медиана почти совпадает со
-   * средним по краям — фон ровный, подходит.
+   * Оценка цвета фона: медиана LAB по внешнему кольцу кадра (5%–20% отступ).
+   * Камни в куче — в центре, а лоток/ткань всегда видны по краям кольца;
+   * поэтому кольцо устойчивее полного кадра даже при плотной куче.
+   * Отступ 5% обходит маскируемую полосу 3% (край кадра = стол/тень/руки).
    * @returns {{L:number, a:number, b:number}}
    */
   _background(lab, W, H) {
     const Ls = [], As = [], Bs = [];
-    const gx = 12, gy = 10;
-    for (let i = 0; i < gx; i++) {
-      for (let j = 0; j < gy; j++) {
-        const x = Math.min(W - 2, Math.max(1, Math.round((i + 0.5) * W / gx)));
-        const y = Math.min(H - 2, Math.max(1, Math.round((j + 0.5) * H / gy)));
-        const idx = (y * W + x) * 3;
-        Ls.push(lab.data[idx]);
-        As.push(lab.data[idx + 1]);
-        Bs.push(lab.data[idx + 2]);
-      }
+    const inner = 0.20; // до 20% от края
+    const outer = 0.05; // после 5% от края
+    const n = 12;
+    const sample = (x, y) => {
+      x = Math.min(W - 2, Math.max(1, Math.round(x)));
+      y = Math.min(H - 2, Math.max(1, Math.round(y)));
+      const idx = (y * W + x) * 3;
+      Ls.push(lab.data[idx]);
+      As.push(lab.data[idx + 1]);
+      Bs.push(lab.data[idx + 2]);
+    };
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5) / n;
+      // Верхняя и нижняя полосы кольца
+      sample(W * (outer + (1 - 2 * outer) * t), H * outer);
+      sample(W * (outer + (1 - 2 * outer) * t), H * (1 - outer));
+      // Левая и правая полосы кольца (только между верхними/нижними полосами)
+      sample(W * outer, H * (inner + (1 - 2 * inner) * t));
+      sample(W * (1 - outer), H * (inner + (1 - 2 * inner) * t));
     }
     const med = (arr) => {
       arr.sort((a, b) => a - b);
@@ -293,28 +328,6 @@ const Detector = {
       bg.delete();
       d.delete();
     }
-  },
-
-  /**
-   * Убрать дубликаты меток, находящиеся ближе minDistPx.
-   * Координаты — доли 0..1, поэтому расстояние считается в пикселях.
-   * dy масштабируется по высоте — иначе на неквадратном фото
-   * дистанция по вертикали была бы искажена.
-   */
-  _dedupe(marks, minDistPx, imgW, imgH) {
-    const out = [];
-    const minSq = minDistPx * minDistPx;
-    const H = imgH || imgW;
-    for (const m of marks) {
-      let dup = false;
-      for (const o of out) {
-        const dx = (m.fx - o.fx) * imgW;
-        const dy = (m.fy - o.fy) * H;
-        if (dx * dx + dy * dy < minSq) { dup = true; break; }
-      }
-      if (!dup) out.push(m);
-    }
-    return out;
   },
 
   /** Сколько камней в каждом классе (для подписи на экспорте) */

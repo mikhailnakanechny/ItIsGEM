@@ -66,8 +66,7 @@ function eq(name, got, exp){
       {fx: 0.5, fy: 0.5001, type: 'color', r: 4}, // same x, dy=0.0001*960=0.096px
       {fx: 0.5, fy: 0.503, type: 'color', r: 4},  // dy=0.0029*960=2.78px
     ];
-    eq('dedupe uses imgH for dy', Detector._dedupe(ms, 6, 1280, 960).length, 1);
-    eq('dedupe 3-arg fallback works', Detector._dedupe(ms, 6, 1280).length, 1);
+    eq('dedupe removed from Detector', typeof Detector._dedupe, 'undefined');
 
     L('RESULT: pass=' + pass + ' fail=' + fail);
   } catch(e) {

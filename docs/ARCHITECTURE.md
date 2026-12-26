@@ -77,14 +77,18 @@ Adaptive **background-delta + distance transform + local maxima** pipeline
 
 1. **Downscale**: resize to `max(W,H) ≤ 1024` (`cv.resize`, INTER_AREA);
    output coordinates are normalized fractions `fx/fy = x/W`, `y/H`
-2. **Background**: median LAB color sampled on a 12×10 grid across the image
-   (robust to gems covering <50% of the frame; corners may be table/wood)
+2. **Background**: median LAB color sampled on an **outer ring** (5%–20%
+   inset from the frame edges — tray/cloth always visible there, so a dense
+   pile in the centre cannot skew the background)
 3. **Mask**: `ΔE = sqrt(dL² + da² + db²)` from the background in LAB
    (`absdiff` + `magnitude`), Gaussian blur 3×3, Otsu threshold
-   (`min 18`), `morphologyEx` open(3×3) + close(3×3)
+   (`min 18`), `morphologyEx` open(3×3) + close(3×3);
+   `MORPH_TOPHAT` (15×15) on the L channel adds specular glints and is
+   OR-ed into the mask (clear stones on light/neutral felt)
 4. **Peaks**: `cv.distanceTransform(mask, dist, DIST_L2, 5)`; dilate the
    distance map with an ellipse of `minDist` (stone diameter in px) and keep
-   pixels where `dist === dilated` and `dist ≥ minDist × 0.38`
+   pixels where `dist === dilated` and `dist ≥ minDist × MIN_RADIUS_RATIO`
+   (0.38; override via `detect(img, w, h, { ratio })`)
    (`sizeDiv` 220/150/100/65 from the Stone-size slider). Frame border band
    is masked out and `r > min(W,H)/25` is rejected (tray/table edge)
 5. **Classify**: chroma `sqrt((a−128)² + (b−128)²) > 22` or HSV `S > 45`
@@ -94,13 +98,14 @@ Adaptive **background-delta + distance transform + local maxima** pipeline
    `try { … } finally { … }` and deleted there — verified 5 consecutive runs
    do not grow `cv.HEAPU8`
 
-The `Stone size` slider (XS/S/M/L → 220/150/100/65) tunes the splitting
-for tiny melee vs larger stones.
+The `Stone size` slider (XS/S/M/L → divisor 220/150/100/65; smaller divisor
+→ larger `minDist`) tunes the splitting for tiny melee vs larger stones.
+`_dedupe` is gone — distance-transform peaks are already distinct.
 
 ## Tap-to-remove
 
 `canvas._handleTap` first checks `_findMarkAt(fx, fy)` — hit radius
-`max(0.025, fr × 1.3)` in fractions of `min(W,H)`. If a mark is hit, the tap
+`max(fr × 1.4, 18 CSS px)` (so a finger tap reliably hits dense clusters). If a mark is hit, the tap
 removes it (`Counter.removeMark(index)`); otherwise it adds a manual stone.
 `Counter.undoStack` stores `{action:'add'|'remove'}` entries so **Undo**
 reverses either action in order.

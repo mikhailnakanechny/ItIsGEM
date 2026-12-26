@@ -73,12 +73,13 @@ The detector uses a **background-delta + distance-transform + local-maxima**
 pipeline that works under warm or cool lighting and on any tray color:
 
 1. **Downscale** the photo so `max(W,H) ≤ 1024` (fast wasm processing)
-2. **Background calibration**: the median LAB color is sampled from a grid of
-   points across the image (so the tray/table color is learned automatically, not
-   hardcoded)
+2. **Background calibration**: the median LAB color is sampled from an outer
+   ring (5%–20% inset from the frame edges) where the tray/cloth is always
+   visible, so a dense pile in the middle can't skew the background
 3. **Foreground mask**: ΔE color distance from the background
    (`sqrt(dL² + da² + db²)` in LAB) → Otsu threshold (min 18) →
-   morphological open/close to remove dust and fill glare
+   morphological open/close to remove dust and fill glare; a MORPH_TOPHAT
+   pass on L adds bright facet glints (helps clear stones on neutral felt)
 4. **Split touching stones** with the Euclidean distance transform: a pixel is a
    stone center when it equals its neighborhood maximum of the distance map
    (dilate + compare) and its radius ≥ `minDist × 0.38`
@@ -87,7 +88,8 @@ pipeline that works under warm or cool lighting and on any tray color:
 6. All OpenCV matrices are deleted in `finally` (no wasm memory leaks)
 
 The **Stone size** slider next to the Auto button tunes the splitting for
-tiny melee (XS) vs larger stones (L): divisor 220 / 150 / 100 / 65.
+tiny melee (XS, divisor 220 → smallest minDist) vs larger stones (L,
+divisor 65 → largest minDist).
 The frame border (tray edge / table) is masked out, and oversized blobs are
 ignored, so edges don't produce false circles.
 
@@ -160,7 +162,7 @@ Open from a phone on the same network: `http://<computer-ip>:3000`
 
 ## Limitations
 
-- **Clear stones** — counted manually only (hard to separate from the background by color)
+- **Clear stones** are detected via background contrast (ΔE) and specular glints, then classified by chroma; on very bright/white felt their contrast can be weak — verify and add missed ones with a tap
 - Dense piles may merge — detection is an estimate (±)
 - OpenCV.js (~10 MB) loads from a CDN on first "Auto"; cached afterwards (60 s timeout with a retry)
 

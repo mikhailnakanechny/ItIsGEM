@@ -133,20 +133,26 @@ const Canvas = {
 
   /**
    * Найти метку под тапом.
-   * Радиус попадания — max(0.025, mark.fr * 1.3) в долях min(W,H).
+   * Радиус попадания — max(radius × 1.4, 18 CSS px) в экранных пикселях,
+   * чтобы пальцем попадать по кругам в плотной куче (иначе тап «мимо»
+   * добавляет новую метку вместо удаления).
    * @returns {number} индекс метки или -1
    */
   _findMarkAt(fx, fy) {
     const marks = Counter.marks;
     if (marks.length === 0) return -1;
-    const s = Math.min(this.photoW, this.photoH);
-    // перебираем с конца: верхняя (последняя) метка приоритетнее
+    const minSide = Math.min(this.photoW, this.photoH);
+    const cssScale = this.scaleX; // фото-пиксели → CSS-пиксели на экране
+    if (!(cssScale > 0)) return -1; // канвас ещё не отрисован/не виден
+    const MIN_HIT_CSS = 18;
+    // проверяем метку в долях min(W,H); дистанция переводится в CSS-px
     for (let i = marks.length - 1; i >= 0; i--) {
       const m = marks[i];
-      const dx = (fx - m.fx) * this.photoW / s;
-      const dy = (fy - m.fy) * this.photoH / s;
-      const hitR = Math.max(0.025, (m.fr || 0) * 1.3);
-      if (dx * dx + dy * dy <= hitR * hitR) return i;
+      const dxCss = (fx - m.fx) * this.photoW * cssScale;
+      const dyCss = (fy - m.fy) * this.photoH * cssScale;
+      const markRadiusCss = (m.fr || 0) * minSide * cssScale;
+      const hitCss = Math.max(markRadiusCss * 1.4, MIN_HIT_CSS);
+      if (dxCss * dxCss + dyCss * dyCss <= hitCss * hitCss) return i;
     }
     return -1;
   },

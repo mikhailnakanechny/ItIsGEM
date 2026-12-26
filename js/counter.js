@@ -12,7 +12,19 @@ const Counter = {
   marks: [],
 
   // Стек отмены: { action: 'add', mark } | { action: 'remove', index, mark }
+  // Ограничен — чтобы длинные сессии Auto + правки не раздували память
   undoStack: [],
+
+  // Максимум записей в стеке отмены
+  MAX_UNDO: 50,
+
+  /** Записать действие в стек отмены с ограничением длины */
+  _pushUndo(entry) {
+    this.undoStack.push(entry);
+    if (this.undoStack.length > this.MAX_UNDO) {
+      this.undoStack.splice(0, this.undoStack.length - this.MAX_UNDO);
+    }
+  },
 
   /* ---------- DOM refs ---------- */
   $clearCount: null,
@@ -51,7 +63,7 @@ const Counter = {
   addMark(fx, fy, r, fr, type) {
     const mark = { fx, fy, type: type || this.currentMode, r: r || 0, fr: fr || 0 };
     this.marks.push(mark);
-    this.undoStack.push({ action: 'add', mark });
+    this._pushUndo({ action: 'add', mark });
     this._updateUI();
     this.hideEmptyState();
   },
@@ -60,7 +72,7 @@ const Counter = {
   removeMark(index) {
     if (index < 0 || index >= this.marks.length) return false;
     const [mark] = this.marks.splice(index, 1);
-    this.undoStack.push({ action: 'remove', index, mark });
+    this._pushUndo({ action: 'remove', index, mark });
     this._updateUI();
     if (this.marks.length === 0) this.showEmptyState();
     return true;
