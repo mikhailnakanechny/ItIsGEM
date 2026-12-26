@@ -13,45 +13,58 @@ const Detector = {
   _loadPromise: null,
 
   /**
-   * Загрузить OpenCV.js (один раз)
+   * Загрузить OpenCV.js (один раз).
+   * Защищено таймаутом: если CDN недоступен / wasm не стартовал,
+   * промис отклоняется, а не висит вечно (кнопка «Авто» не зависает).
    */
   async init() {
     if (this.ready) return;
+    if (typeof cv !== 'undefined' && cv.Mat) {
+      this.ready = true;
+      return;
+    }
     if (this._loading) return this._loadPromise;
 
     this._loading = true;
     this._loadPromise = new Promise((resolve, reject) => {
-      if (typeof cv !== 'undefined' && cv.Mat) {
-        this.ready = true;
+      const LOAD_TIMEOUT = 60000;
+      let settled = false;
+      let pollTimer = null;
+
+      const finish = (ok, err) => {
+        if (settled) return;
+        settled = true;
+        if (pollTimer) clearTimeout(pollTimer);
         this._loading = false;
-        resolve();
+        if (ok) { this.ready = true; resolve(); }
+        else { this._loadPromise = null; reject(err || new Error('OpenCV load failed')); }
+      };
+
+      const timer = setTimeout(() => finish(false, new Error('OpenCV load timeout')), LOAD_TIMEOUT);
+
+      const poll = () => {
+        if (settled) return;
+        if (typeof cv !== 'undefined' && cv.Mat) { clearTimeout(timer); finish(true); return; }
+        // В некоторых билдах onRuntimeInitialized — функция-колбэк.
+        // Ставим один раз; если runtime уже готов, Mat появится на следующем тике.
+        if (typeof cv !== 'undefined' && typeof cv.onRuntimeInitialized === 'function' && !cv._dshHooked) {
+          cv._dshHooked = true;
+          const prev = cv.onRuntimeInitialized;
+          cv.onRuntimeInitialized = () => { if (prev) prev(); clearTimeout(timer); finish(true); };
+        }
+        pollTimer = setTimeout(poll, 100);
+      };
+
+      if (typeof cv !== 'undefined') {
+        // скрипт уже мог быть загружен ранее (например, после этой ошибки/оффлайн-кеша)
+        poll();
         return;
       }
 
       const script = document.createElement('script');
       script.src = 'https://docs.opencv.org/4.8.0/opencv.js';
-      script.onload = () => {
-        const wait = () => {
-          if (typeof cv !== 'undefined' && cv.Mat) {
-            this.ready = true;
-            this._loading = false;
-            resolve();
-          } else if (typeof cv !== 'undefined' && cv.onRuntimeInitialized) {
-            cv.onRuntimeInitialized = () => {
-              this.ready = true;
-              this._loading = false;
-              resolve();
-            };
-          } else {
-            setTimeout(wait, 100);
-          }
-        };
-        wait();
-      };
-      script.onerror = () => {
-        this._loading = false;
-        reject(new Error('OpenCV load failed'));
-      };
+      script.onload = () => poll();
+      script.onerror = () => { clearTimeout(timer); finish(false, new Error('OpenCV load failed')); };
       document.head.appendChild(script);
     });
 
@@ -122,7 +135,7 @@ const Detector = {
     hsv.delete();
 
     // Убрать дубликаты: если две метки ближе minDist -> оставить одну
-    return this._dedupe(marks, minDist, imgW);
+    return this._dedupe(marks, minDist, imgW, imgH);
   },
 
   /**
@@ -158,15 +171,18 @@ const Detector = {
    * Убрать дубликаты меток, находящиеся ближе minDistPx.
    * (один камень может попасть сразу в несколько цветовых диапазонов)
    * Координаты меток — доли 0..1, поэтому расстояние считается в пикселях.
+   * dy масштабируется по высоте — иначе на неквадратном фото
+   * дистанция по вертикали была бы искажена.
    */
-  _dedupe(marks, minDistPx, imgW) {
+  _dedupe(marks, minDistPx, imgW, imgH) {
     const out = [];
     const minSq = minDistPx * minDistPx;
+    const H = imgH || imgW; // обратная совместимость: если высота не передана
     for (const m of marks) {
       let dup = false;
       for (const o of out) {
         const dx = (m.fx - o.fx) * imgW;
-        const dy = (m.fy - o.fy) * imgW;
+        const dy = (m.fy - o.fy) * H;
         if (dx * dx + dy * dy < minSq) { dup = true; break; }
       }
       if (!dup) out.push(m);

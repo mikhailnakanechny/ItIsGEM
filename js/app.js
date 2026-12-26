@@ -208,28 +208,21 @@ const App = {
       Toast.show('⚠️ Сначала сделайте снимок');
       return;
     }
+    if (this._autoBusy) return; // защита от повторного запуска
 
     const btn = document.getElementById('btn-auto');
+    this._autoBusy = true;
     btn.disabled = true;
     btn.classList.add('loading');
     btn.textContent = '⏳ Идёт поиск...';
 
+    let marks = null;
     try {
       await Detector.init();
       const img = document.getElementById('photo-img');
       const w = img.naturalWidth;
       const h = img.naturalHeight;
-      const marks = Detector.detect(img, w, h);
-
-      // Заменить ручные метки авто-найденными
-      Counter.reset();
-      marks.forEach(m => {
-        Counter.currentMode = m.type;
-        Counter.addMark(m.fx, m.fy, m.r);
-      });
-
-      const c = Counter.getCounts();
-      Toast.show(`🤖 Найдено: ◇${c.clear} бесцветных + ◆${c.color} цветных = Σ${c.total}`);
+      marks = Detector.detect(img, w, h);
     } catch (err) {
       console.error('Auto detect error:', err);
       Toast.show('⚠️ Не удалось загрузить OpenCV. Попробуйте позже.');
@@ -237,7 +230,21 @@ const App = {
       btn.disabled = false;
       btn.classList.remove('loading');
       btn.textContent = '🤖 Авто';
+      this._autoBusy = false;
     }
+
+    // Метки заменяем ТОЛЬКО при успешной детекции —
+    // если OpenCV не загрузился, ручные метки пользователя не пропадут.
+    if (marks === null) return;
+
+    Counter.reset();
+    marks.forEach(m => {
+      Counter.currentMode = m.type;
+      Counter.addMark(m.fx, m.fy, m.r);
+    });
+
+    const c = Counter.getCounts();
+    Toast.show(`🤖 Найдено: ◇${c.clear} бесцветных + ◆${c.color} цветных = Σ${c.total}`);
   },
 
   /* ---------- Сохранение ---------- */

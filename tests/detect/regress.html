@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body>
+<pre id="out">running...</pre>
+<script src="../../js/storage.js"></script>
+<script src="../../js/toast.js"></script>
+<script src="../../js/counter.js"></script>
+<script src="../../js/canvas.js"></script>
+<script src="../../js/detector.js"></script>
+<script src="../../js/camera.js"></script>
+<script>
+const out = document.getElementById('out');
+const LINES = [];
+function L(s){ LINES.push(s); out.textContent = LINES.join('\n'); out.setAttribute('data-res', LINES.join(' | ')); }
+let pass=0, fail=0;
+function eq(name, got, exp){
+  const ok = JSON.stringify(got) === JSON.stringify(exp);
+  if (ok) pass++; else fail++;
+  L((ok?'PASS ':'FAIL ') + name + (ok?'':': got '+JSON.stringify(got)+' expected '+JSON.stringify(exp)));
+}
+(async function(){
+  try {
+    // fixture for camera init
+    document.body.insertAdjacentHTML('beforeend', `
+      <div id="camera-container" style="width:320px;height:240px"><canvas id="overlay-canvas"></canvas></div>
+      <video id="camera-feed"></video>
+      <div id="photo-preview" class="hidden"></div>
+      <img id="photo-img">
+      <button id="btn-capture"></button>
+      <div id="camera-loading" class="hidden"></div>
+      <div id="empty-state"></div>
+      <span id="clear-count">0</span><span id="color-count">0</span><span id="total-count">0</span>
+      <button id="btn-clear-mode"></button><button id="btn-color-mode"></button><button id="btn-undo" disabled></button>`);
+
+    // --- Camera: capture without video ready → toast, no crash
+    Counter.init(); Canvas.init(); Camera.init();
+    const video = document.getElementById('camera-feed');
+    Object.defineProperty(video, 'videoWidth', { value: 0, configurable: true });
+    Object.defineProperty(video, 'videoHeight', { value: 0, configurable: true });
+    // call capture directly
+    const before = Camera.hasPhoto;
+    try { await Camera.capture(); eq('capture with 0x0 video: no throw', true, true); }
+    catch(e) { eq('capture with 0x0 video: no throw', false, true); }
+    eq('hasPhoto unchanged on failed capture', Camera.hasPhoto, before);
+
+    // --- Camera: _cameraReady false → btn click calls start() (retry)
+    let startCalled = 0;
+    const origStart = Camera.start.bind(Camera);
+    Camera.start = async () => { startCalled++; };
+    Camera._cameraReady = false;
+    document.getElementById('btn-capture').click();
+    eq('btn-capture retries camera.start when not ready', startCalled, 1);
+    Camera.start = origStart;
+
+    // --- Canvas: resize with 0-size container does not break scale
+    const container = document.getElementById('camera-container');
+    Object.defineProperty(container, 'clientWidth', { value: 0, configurable: true });
+    Object.defineProperty(container, 'clientHeight', { value: 0, configurable: true });
+    Canvas.photoW = 1280; Canvas.photoH = 960;
+    Canvas.scaleX = 0.5; Canvas.scaleY = 0.5;
+    Canvas._resize();
+    eq('resize 0x0 keeps old scale', Canvas.scaleX, 0.5);
+
+    // --- Detector: dedupe with imgH (non-square)
+    const ms = [
+      {fx: 0.5, fy: 0.5, type: 'color', r: 4},
+      {fx: 0.5, fy: 0.5001, type: 'color', r: 4}, // same x, dy=0.0001*960=0.096px
+      {fx: 0.5, fy: 0.503, type: 'color', r: 4},  // dy=0.0029*960=2.78px
+    ];
+    eq('dedupe uses imgH for dy', Detector._dedupe(ms, 6, 1280, 960).length, 1);
+    eq('dedupe 3-arg fallback works', Detector._dedupe(ms, 6, 1280).length, 1);
+
+    L('RESULT: pass=' + pass + ' fail=' + fail);
+  } catch(e) {
+    fail++;
+    L('EXCEPTION: ' + (e && e.stack ? e.stack.slice(0,300) : e));
+    L('RESULT: pass=' + pass + ' fail=' + fail);
+  }
+})();
+</script>
+</body></html>

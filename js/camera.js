@@ -24,13 +24,17 @@ const Camera = {
     this.$btnCapture.addEventListener('click', () => {
       if (this.hasPhoto) {
         this.resetToCamera();
+      } else if (!this._cameraReady) {
+        // Камера не запустилась (отказ в доступе, устройство занято) —
+        // пробуем ещё раз по нажатию «Снять», а не падаем молча.
+        this.start();
       } else {
         this.capture();
       }
     });
   },
 
-  /** Запустить камеру */
+  /** Запустить камеру (с повтором при ошибке — кнопка «Снять» вызывает start) */
   async start() {
     this.$loading.classList.remove('hidden');
     try {
@@ -45,8 +49,10 @@ const Camera = {
       this.video.srcObject = this.stream;
       this.video.style.display = 'block';
       this.$photoPreview.classList.add('hidden');
+      this._cameraReady = true;
     } catch (err) {
       console.error('Камера недоступна:', err);
+      this._cameraReady = false;
       Toast.show('⚠️ Нет доступа к камере');
     } finally {
       this.$loading.classList.add('hidden');
@@ -64,6 +70,10 @@ const Camera = {
   /** Сделать снимок */
   async capture() {
     if (this._capturing) return; // защита от двойного клика
+    if (!this.video.videoWidth || !this.video.videoHeight) {
+      Toast.show('⚠️ Камера ещё не готова');
+      return;
+    }
     this._capturing = true;
 
     try {

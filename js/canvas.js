@@ -81,6 +81,11 @@ const Canvas = {
     const container = document.getElementById('camera-container');
     const w = container.clientWidth;
     const h = container.clientHeight;
+    if (w <= 0 || h <= 0) {
+      // Контейнер ещё не отложен (0×0): не трогаем канвас и масштаб,
+      // иначе scaleX=0 и последующие тапы дают деление на ноль.
+      return;
+    }
     this.canvas.width = w;
     this.canvas.height = h;
 

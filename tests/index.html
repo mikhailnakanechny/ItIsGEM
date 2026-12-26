@@ -179,27 +179,21 @@
           Toast.show('⚠️ Фото ещё не загружено');
           return;
         }
+        if (this._autoBusy) return;
 
         const btn = document.getElementById('btn-auto');
+        this._autoBusy = true;
         btn.disabled = true;
         btn.classList.add('loading');
         btn.textContent = '⏳ Идёт поиск...';
 
+        let marks = null;
         try {
           await Detector.init();
           const img = Canvas.photoImg;
           const w = Canvas.photoW;
           const h = Canvas.photoH;
-          const marks = Detector.detect(img, w, h);
-
-          Counter.reset();
-          marks.forEach(m => {
-            Counter.currentMode = m.type;
-            Counter.addMark(m.fx, m.fy, m.r);
-          });
-
-          const c = Counter.getCounts();
-          Toast.show(`🤖 Найдено: ◇${c.clear} бесцветных + ◆${c.color} цветных = Σ${c.total}`);
+          marks = Detector.detect(img, w, h);
         } catch (err) {
           console.error('Auto detect error:', err);
           Toast.show('⚠️ Не удалось загрузить OpenCV. Попробуйте позже.');
@@ -207,7 +201,19 @@
           btn.disabled = false;
           btn.classList.remove('loading');
           btn.textContent = '🤖 Авто';
+          this._autoBusy = false;
         }
+
+        if (marks === null) return;
+
+        Counter.reset();
+        marks.forEach(m => {
+          Counter.currentMode = m.type;
+          Counter.addMark(m.fx, m.fy, m.r);
+        });
+
+        const c = Counter.getCounts();
+        Toast.show(`🤖 Найдено: ◇${c.clear} бесцветных + ◆${c.color} цветных = Σ${c.total}`);
       },
     };
 
