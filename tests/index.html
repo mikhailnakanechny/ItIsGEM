@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>ItIsGEM — Тест (без камеры)</title>
+  <link rel="stylesheet" href="../css/style.css" />
+  <style>
+    /* Переопределения для тестовой страницы */
+    body { max-width: 100%; margin: 0; }
+    #camera-container { background: #000; }
+    #camera-feed { display: none; }
+    #camera-loading, #photo-preview { display: none; }
+    #overlay-canvas { z-index: 4; cursor: crosshair; }
+    .test-badge {
+      position: absolute;
+      top: 10px; right: 10px;
+      background: rgba(0,200,83,0.9);
+      color: #fff;
+      padding: 4px 10px;
+      border-radius: 12px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      z-index: 10;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ====== HEADER ====== -->
+  <header id="app-header">
+    <h1>💎 ItIsGEM <small style="color:#00c853;font-size:0.7rem;">TEST</small></h1>
+    <div id="totals" class="totals">
+      <span class="badge clear-badge" title="Бесцветные">◇ <span id="clear-count">0</span></span>
+      <span class="badge color-badge" title="Цветные">◆ <span id="color-count">0</span></span>
+      <span class="badge total-badge" title="Всего">Σ <span id="total-count">0</span></span>
+    </div>
+  </header>
+
+  <!-- ====== MAIN ====== -->
+  <main id="app-main">
+    <div id="camera-container">
+      <canvas id="overlay-canvas"></canvas>
+      <div class="test-badge">🧪 TEST</div>
+      <!-- Скрытое изображение — только для загрузки и decode -->
+      <img id="test-image" 
+           src="telegram-cloud-photo-size-2-5296576196990675114-y.jpg" 
+           alt="Тестовое фото" 
+           style="display:none;" />
+    </div>
+
+    <div id="empty-state" class="empty-state">
+      <div class="empty-icon">📸</div>
+      <p>Нажимай на камни для подсчёта</p>
+      <p class="hint">◇ Бесцветные / ◆ Цветные</p>
+    </div>
+  </main>
+
+  <!-- ====== FOOTER ====== -->
+  <footer id="app-footer">
+    <div class="toolbar">
+      <div id="mode-toggle" class="mode-toggle">
+        <button id="btn-clear-mode" class="mode-btn" title="Бесцветный">◇ Бесцв.</button>
+        <button id="btn-color-mode" class="mode-btn" title="Цветной">◆ Цветной</button>
+      </div>
+      <div class="actions">
+        <button id="btn-undo" class="action-btn" title="Отмена" disabled>↩ Отмена</button>
+        <button id="btn-reset" class="action-btn danger" title="Сброс">🗑 Сброс</button>
+        <button id="btn-save-test" class="action-btn primary" style="background:#00c853;box-shadow:0 0 16px rgba(0,200,83,0.4);">💾 Сохранить</button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Toast контейнер -->
+  <div id="toast-container"></div>
+
+  <!-- ====== SCRIPTS ====== -->
+  <script src="../js/storage.js"></script>
+  <script src="../js/counter.js"></script>
+  <script src="../js/canvas.js"></script>
+  <script>
+    /* ============================================
+       tests/manual.html — Тестовый раннер
+       Загружает фото напрямую, без камеры
+       ============================================ */
+
+    const Toast = {
+      show(msg) {
+        const el = document.createElement('div');
+        el.className = 'toast';
+        el.textContent = msg;
+        document.getElementById('toast-container').appendChild(el);
+        setTimeout(() => el.remove(), 2000);
+      },
+    };
+
+    const TestApp = {
+      init() {
+        Counter.init();
+        Canvas.init();
+
+        // Кнопки
+        document.getElementById('btn-reset').addEventListener('click', () => {
+          if (!Counter.hasMarks()) return;
+          if (!confirm('Сбросить все метки?')) return;
+          Counter.reset();
+          Toast.show('🧹 Сброшено');
+        });
+
+        document.getElementById('btn-save-test').addEventListener('click', () => {
+          const c = Counter.getCounts();
+          if (c.total === 0) { Toast.show('⚠️ Нет отмеченных камней'); return; }
+          Storage.save(c);
+          Toast.show(`✅ Сохранено: ◇${c.clear} ◆${c.color}`);
+        });
+
+        // Показать/скрыть кнопку сохранения
+        document.addEventListener('counter:changed', (e) => {
+          document.getElementById('btn-save-test').style.display = e.detail.hasMarks ? '' : 'none';
+        });
+        document.getElementById('btn-save-test').style.display = 'none';
+
+        // Загрузить тестовое изображение
+        this._loadImage();
+      },
+
+      _loadImage() {
+        const img = document.getElementById('test-image');
+
+        if (img.complete && img.naturalWidth > 0) {
+          // Уже загружено
+          this._onImageReady(img);
+        } else {
+          img.addEventListener('load', () => this._onImageReady(img), { once: true });
+          img.addEventListener('error', () => {
+            Toast.show('⚠️ Не удалось загрузить тестовое фото');
+          });
+        }
+      },
+
+      _onImageReady(img) {
+        const w = img.naturalWidth;
+        const h = img.naturalHeight;
+        
+        // Передать фото в Canvas (как это делает Camera.capture)
+        Canvas.onPhotoReady(img, w, h);
+        
+        console.log(`📸 Тестовое фото загружено: ${w}×${h}`);
+        Toast.show(`📸 Фото загружено: ${w}×${h}`);
+      },
+    };
+
+    document.addEventListener('DOMContentLoaded', () => TestApp.init());
+  </script>
+</body>
+</html>
