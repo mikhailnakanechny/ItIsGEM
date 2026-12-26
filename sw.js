@@ -2,17 +2,20 @@
    sw.js — Service Worker (оффлайн-кеш)
    ============================================ */
 
-const CACHE = 'itisgem-v1';
+const CACHE = 'itisgem-v2';
 const ASSETS = [
   '.',
   'index.html',
+  'manifest.json',
+  'favicon.ico',
   'css/style.css',
   'js/storage.js',
   'js/counter.js',
   'js/camera.js',
   'js/canvas.js',
   'js/app.js',
-  'manifest.json',
+  'assets/icons/icon-192.png',
+  'assets/icons/icon-512.png',
 ];
 
 self.addEventListener('install', (e) => {
