@@ -89,6 +89,8 @@ const Ruler = {
    * @returns {{x0:number,y0:number,x1:number,y1:number}|null}
    */
   getRulerRect() {
+    // Авто-найденная линейка важнее: пользователь её не отмечал
+    if (this.autoRect) return this.autoRect;
     if (!this.p1 || !this.p2) return null;
     const x0 = Math.min(this.p1.x, this.p2.x);
     const x1 = Math.max(this.p1.x, this.p2.x);
