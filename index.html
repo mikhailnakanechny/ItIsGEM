@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#1a1a2e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="ItIsGEM" />
+  <meta name="description" content="ItIsGEM — подсчёт фианитов по фото" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="favicon.ico" />
+  <title>ItIsGEM — Счётчик камней</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+  <!-- ====== HEADER ====== -->
+  <header id="app-header">
+    <h1>💎 ItIsGEM</h1>
+    <div id="totals" class="totals">
+      <span class="badge clear-badge" title="Бесцветные">◇ <span id="clear-count">0</span></span>
+      <span class="badge color-badge" title="Цветные">◆ <span id="color-count">0</span></span>
+      <span class="badge total-badge" title="Всего">Σ <span id="total-count">0</span></span>
+    </div>
+  </header>
+
+  <!-- ====== MAIN: CAMERA + CANVAS ====== -->
+  <main id="app-main">
+    <!-- Camera viewport -->
+    <div id="camera-container">
+      <video id="camera-feed" autoplay playsinline muted></video>
+      <canvas id="overlay-canvas"></canvas>
+      <div id="camera-loading" class="camera-loading">
+        <div class="spinner"></div>
+        <p>Запуск камеры…</p>
+      </div>
+      <div id="photo-preview" class="hidden">
+        <img id="photo-img" alt="Снимок" />
+      </div>
+    </div>
+
+    <!-- Empty state -->
+    <div id="empty-state" class="empty-state">
+      <div class="empty-icon">📸</div>
+      <p>Нажми <strong>Снять</strong>, чтобы сфотографировать камни</p>
+      <p class="hint">Затем нажимай на камни для подсчёта</p>
+    </div>
+  </main>
+
+  <!-- ====== FOOTER TOOLBAR ====== -->
+  <footer id="app-footer">
+    <div class="toolbar">
+      <!-- Mode switch -->
+      <div id="mode-toggle" class="mode-toggle">
+        <button id="btn-clear-mode" class="mode-btn" title="Бесцветный камень">◇ Бесцв.</button>
+        <button id="btn-color-mode" class="mode-btn" title="Цветной камень">◆ Цветной</button>
+      </div>
+
+      <!-- Action buttons -->
+      <div class="actions">
+        <button id="btn-capture" class="action-btn primary" title="Сделать снимок">
+          📷 Снять
+        </button>
+        <button id="btn-undo" class="action-btn" title="Отменить последнюю метку" disabled>
+          ↩ Отмена
+        </button>
+        <button id="btn-reset" class="action-btn danger" title="Сбросить всё">
+          🗑 Сброс
+        </button>
+        <button id="btn-history" class="action-btn" title="История замеров">
+          📋 История
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ====== HISTORY MODAL ====== -->
+  <div id="history-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>📋 История замеров</h2>
+        <button id="btn-close-history" class="close-btn">✕</button>
+      </div>
+      <div id="history-list" class="history-list">
+        <p class="empty-history">Пока нет сохранённых замеров</p>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-clear-history" class="action-btn danger">Очистить историю</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====== SCRIPTS ====== -->
+  <script src="js/storage.js"></script>
+  <script src="js/counter.js"></script>
+  <script src="js/camera.js"></script>
+  <script src="js/canvas.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

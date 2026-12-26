@@ -1,0 +1,105 @@
+/* ============================================
+   counter.js — Логика подсчёта: два счётчика + undo
+   ============================================ */
+
+const Counter = {
+  // Тип камня, который сейчас «активен» для отметки
+  currentMode: 'clear', // 'clear' | 'color'
+
+  // Массив всех поставленных меток
+  // Каждая метка: { x, y, type: 'clear'|'color' }
+  marks: [],
+
+  /* ---------- DOM refs ---------- */
+  $clearCount: null,
+  $colorCount: null,
+  $totalCount: null,
+  $btnClearMode: null,
+  $btnColorMode: null,
+  $btnUndo: null,
+  $emptyState: null,
+
+  init() {
+    this.$clearCount = document.getElementById('clear-count');
+    this.$colorCount = document.getElementById('color-count');
+    this.$totalCount = document.getElementById('total-count');
+    this.$btnClearMode = document.getElementById('btn-clear-mode');
+    this.$btnColorMode = document.getElementById('btn-color-mode');
+    this.$btnUndo = document.getElementById('btn-undo');
+    this.$emptyState = document.getElementById('empty-state');
+
+    this.$btnClearMode.addEventListener('click', () => this.setMode('clear'));
+    this.$btnColorMode.addEventListener('click', () => this.setMode('color'));
+    this.$btnUndo.addEventListener('click', () => this.undo());
+
+    // Применить начальный режим (подсветка кнопки)
+    this.setMode('clear');
+  },
+
+  /** Установить текущий режим */
+  setMode(mode) {
+    this.currentMode = mode;
+    this.$btnClearMode.classList.toggle('clear-active', mode === 'clear');
+    this.$btnColorMode.classList.toggle('color-active', mode === 'color');
+  },
+
+  /** Добавить метку */
+  addMark(x, y) {
+    this.marks.push({ x, y, type: this.currentMode });
+    this._updateUI();
+    this.hideEmptyState();
+  },
+
+  /** Отменить последнюю метку */
+  undo() {
+    if (this.marks.length === 0) return;
+    this.marks.pop();
+    this._updateUI();
+    if (this.marks.length === 0) this.showEmptyState();
+  },
+
+  /** Сбросить всё */
+  reset() {
+    this.marks = [];
+    this._updateUI();
+    this.showEmptyState();
+  },
+
+  /** Текущие подсчёты (один проход) */
+  getCounts() {
+    const r = { clear: 0, color: 0, total: 0 };
+    for (let i = 0; i < this.marks.length; i++) {
+      if (this.marks[i].type === 'clear') r.clear++;
+      else r.color++;
+    }
+    r.total = r.clear + r.color;
+    return r;
+  },
+
+  /** Есть ли хотя бы одна метка */
+  hasMarks() {
+    return this.marks.length > 0;
+  },
+
+  /* ---------- private ---------- */
+  _updateUI() {
+    const { clear, color, total } = this.getCounts();
+    this.$clearCount.textContent = clear;
+    this.$colorCount.textContent = color;
+    this.$totalCount.textContent = total;
+    this.$btnUndo.disabled = total === 0;
+
+    // Оповестить остальные модули об изменении счётчиков
+    document.dispatchEvent(new CustomEvent('counter:changed', {
+      detail: { clear, color, total, hasMarks: total > 0 }
+    }));
+  },
+
+  hideEmptyState() {
+    this.$emptyState.classList.add('hidden');
+  },
+
+  showEmptyState() {
+    this.$emptyState.classList.remove('hidden');
+  },
+};
