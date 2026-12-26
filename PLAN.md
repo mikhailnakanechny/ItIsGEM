@@ -1,97 +1,68 @@
-# 💎 ItIsGEM — План проекта
+# 💎 ItIsGEM — Project Plan
 
-## Концепция
-Веб-приложение (PWA) для подсчёта фианитов по фото с телефона.  
-Два типа камней: **бесцветные** (◇) и **цветные** (◆).
+> This file mirrors the original planning notes. The full, current
+> architecture and roadmap live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+> User-facing docs: [README.md](README.md).
+
+## Concept
+
+A **PWA** to count gemstones from a phone photo.
+Two stone types: **clear** (◇) and **color** (◆).
 
 ---
 
-## Режимы работы
+## Modes
 
-| Режим | Статус | Описание |
+| Mode | Status | Description |
 |---|---|---|
-| 📱 **Ручной** | ✅ MVP | Тапаешь по камням на фото — ставятся метки с номером |
-| 🤖 **Авто** | 🔜 v2 | OpenCV.js находит круги/контуры и считает сам |
+| 📱 **Manual** | ✅ | Tap a stone on the photo — a numbered mark appears |
+| 🤖 **Auto** | ✅ | OpenCV.js finds colored stones automatically |
 
 ---
 
-## Архитектура
+## Implemented
 
-```
-ItIsGEM/
-├── index.html          # SPA-оболочка (камера + канвас + модалки)
-├── css/style.css       # Mobile-first тёмная тема
-├── js/
-│   ├── app.js          # Точка входа, роутинг модалок, Toast
-│   ├── camera.js       # getUserMedia, захват фото
-│   ├── canvas.js       # Canvas разметка (тапы → кружки)
-│   ├── counter.js      # Два счётчика + undo + режим
-│   └── storage.js      # LocalStorage: история замеров
-├── manifest.json       # PWA манифест
-├── sw.js               # Service Worker (оффлайн)
-└── assets/icons/       # Иконки PWA 192/512
-```
+- [x] Camera via `getUserMedia` (facingMode: environment)
+- [x] Photo capture (frame → JPEG, `.decode()` before handing to canvas)
+- [x] Canvas marking over the photo (tap → numbered circle)
+- [x] Two stone types: clear / color (toggle)
+- [x] Glow + number on every mark, haptic feedback
+- [x] Undo, Reset, "New photo"
+- [x] Save measurement to history (LocalStorage) + history modal
+- [x] Clear history
+- [x] Toast notifications
+- [x] PWA: manifest + service worker + icons
+- [x] Auto detection with OpenCV.js (HoughCircles + HSV masks)
+- [x] Export: full-size image with stone contours (download / share)
 
 ---
 
-## Функции (реализовано ✅)
+## Next steps
 
-- [x] Камера через `getUserMedia` (facingMode: environment)
-- [x] Захват кадра в фото
-- [x] Канвас-разметка поверх фото
-- [x] Два типа камней: бесцветный / цветной (переключатель)
-- [x] Свечение и номер на каждой метке
-- [x] Haptic feedback при тапе (вибрация)
-- [x] Кнопка Undo (отмена последней метки)
-- [x] Кнопка Reset (сброс всех меток)
-- [x] Кнопка «Новый снимок» (вернуться к камере)
-- [x] Сохранение замера в историю (LocalStorage)
-- [x] История замеров (модальное окно)
-- [x] Очистка истории
-- [x] Toast-уведомления
-- [x] PWA: manifest.json + service worker + иконки
+See the **Roadmap** section of [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+(manual-mode improvements, clear-stone detection, cloud sync, export to
+Excel/CSV).
 
 ---
 
-## Дальнейшие шаги
-
-### v1.1 — Улучшения ручного режима
-- [ ] Масштабирование фото (pinch-to-zoom)
-- [ ] Перемещение по фото (pan)
-- [ ] Удаление конкретной метки (тап с удержанием)
-- [ ] Подсветка ближайшей метки при наведении
-- [ ] Экспорт результата (скопировать / поделиться)
-
-### v2 — Автоматический подсчёт
-- [ ] Интеграция OpenCV.js
-- [ ] Обнаружение кругов (HoughCircles)
-- [ ] Фильтр по размеру (отсев мусора)
-- [ ] Разделение бесцветных / цветных по HSV-диапазону
-- [ ] Ручная коррекция после авто-подсчёта
-
-### v3 — Синхронизация
-- [ ] Экспорт в Excel / CSV
-- [ ] Фото + метки в одном файле
-- [ ] Облачная синхронизация (опционально)
-
----
-
-## Запуск
+## Run
 
 ```bash
-npm run dev     # → http://localhost:3000
+pnpm install
+pnpm run dev     # → http://localhost:3000
 ```
 
-Открыть на телефоне в той же сети: `http://<ip-компьютера>:3000`
+On a phone in the same network: `http://<computer-ip>:3000`
 
-Для PWA: открыть в Chrome на телефоне → «Добавить на главный экран»
+For PWA: open in Chrome on the phone → "Add to Home screen"
 
 ---
 
-## Технологии
-- **Vanilla JS** — без фреймворков, быстро и легковесно
+## Technologies
+
+- **Vanilla JS** — no framework
 - **PWA** — manifest.json + Service Worker
-- **MediaDevices API** — доступ к камере
-- **Canvas 2D** — разметка камней
-- **LocalStorage** — история замеров
-- **OpenCV.js** (план) — автоматическое распознавание
+- **MediaDevices API** — camera access
+- **Canvas 2D** — stone marking
+- **LocalStorage** — measurement history
+- **OpenCV.js** — automatic detection
