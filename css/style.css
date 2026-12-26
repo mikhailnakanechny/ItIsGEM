@@ -496,3 +496,8 @@ body {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+/* ---- Label toggle / zoom hint ---- */
+.action-btn.labels-btn.labels-off {
+  opacity: 0.5;
+}

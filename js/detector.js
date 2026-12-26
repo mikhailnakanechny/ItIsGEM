@@ -250,7 +250,9 @@ const Detector = {
 
       const lCh = chanL, aCh = chana, bCh = chanb;
 
-      const marks = [];
+      const normDim = Math.min(W, procH);
+      // Собираем кандидатов-пики (радиус в пикселях рабочего изображения)
+      const candidates = [];
       for (let y = 0; y < procH; y++) {
         for (let x = 0; x < W; x++) {
           const idx = y * W + x;
@@ -258,19 +260,46 @@ const Detector = {
           const r = d[idx];
           if (r < minRadius) continue;
           if (r > maxRadius) continue;
-
-          // 5. Классификация: хрома (a-128, b-128) и S
-          const chroma = Math.sqrt((aCh.data[idx] - 128) ** 2 + (bCh.data[idx] - 128) ** 2);
-          const sat = satCh.data[idx];
-          const type = (chroma > this.CHROMA_COLOR || sat > 45) ? 'color' : 'clear';
-
-          marks.push({
-            fx: x / W,
-            fy: y / procH,
-            fr: r / Math.min(W, procH),
-            type: type,
-          });
+          candidates.push({ x, y, r, idx });
         }
+      }
+      // Greedy NMS (по желанию, opts.minSpacing): сильные пики первыми,
+      // дубликаты ближе N × медианного радиуса — вон. По умолчанию ВЫКЛ:
+      // на тестовом фото 610 камней он резко режет (610 → 103 при N=1.35,
+      // стабильно 240 уже при N=0.3) — текущая детекция уже даёт верный
+      // диапазон. Включайте, когда нужно делить плотные слипшиеся кучи.
+      candidates.sort((a, b) => b.r - a.r);
+      const kept = [];
+      if (typeof opts.minSpacing === 'number' && opts.minSpacing > 0) {
+        const radii = candidates.map(c => c.r).sort((a, b) => a - b);
+        const estRadius = radii.length ? radii[Math.floor(radii.length / 2)] : minDist;
+        const spacingPx = opts.minSpacing * estRadius;
+        for (const c of candidates) {
+          let dup = false;
+          for (const k of kept) {
+            const dx = c.x - k.x, dy = c.y - k.y;
+            if (dx * dx + dy * dy < spacingPx * spacingPx) { dup = true; break; }
+          }
+          if (!dup) kept.push(c);
+        }
+      } else {
+        for (const c of candidates) kept.push(c);
+      }
+
+      const marks = [];
+      for (const c of kept) {
+        // 5. Классификация: хрома (a-128, b-128) и S
+        const idx = c.idx;
+        const chroma = Math.sqrt((aCh.data[idx] - 128) ** 2 + (bCh.data[idx] - 128) ** 2);
+        const sat = satCh.data[idx];
+        const type = (chroma > this.CHROMA_COLOR || sat > 45) ? 'color' : 'clear';
+
+        marks.push({
+          fx: c.x / W,
+          fy: c.y / procH,
+          fr: c.r / normDim,
+          type: type,
+        });
       }
 
       // satCh живёт в hsvPlanes — удалится через hsvPlanes.delete()

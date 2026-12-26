@@ -19,9 +19,22 @@ const Canvas = {
   rulerMode: false,
   _rulerFirst: null,
 
+  // Показывать ли номера меток
+  showLabels: true,
+
+  // Масштаб/панорама просмотра (pinch-to-zoom): 1 = вписано в канвас
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  MIN_ZOOM: 1,
+  MAX_ZOOM: 4,
+
   init() {
     this.canvas = document.getElementById('overlay-canvas');
     this.ctx = this.canvas.getContext('2d');
+    this._pointers = new Map();
+    this._lastPinch = null;
+    this._lastTapTime = 0;
 
     this._resize();
 
@@ -33,14 +46,103 @@ const Canvas = {
       window.addEventListener('resize', () => this._resize());
     }
 
-    // Обработчик: pointerdown срабатывает ОДИН раз и для мыши, и для тача
+    // Тап: фиксируем в pointerdown, но решаем в pointerup — чтобы pinch
+    // (два пальца) и панорама не создавали случайных меток.
+    this._tapStart = null;
     this.canvas.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      this._handleTap(e);
+      this._tapStart = { x: e.clientX, y: e.clientY, t: Date.now(), id: e.pointerId };
     });
+
+    // Pinch-to-zoom / two-finger pan + double-tap zoom
+    this.canvas.addEventListener('pointerdown', (e) => this._pdown(e));
+    this.canvas.addEventListener('pointermove', (e) => this._pmove(e));
+    this.canvas.addEventListener('pointerup', (e) => this._pup(e));
+    this.canvas.addEventListener('pointercancel', (e) => this._pup(e));
+    // Колесо мыши — зум для десктопа
+    this.canvas.addEventListener('wheel', (e) => {
+      if (!this.photoImg) return;
+      e.preventDefault();
+      const r = this.canvas.getBoundingClientRect();
+      this._zoomAt(e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? 1.12 : 1 / 1.12);
+    }, { passive: false });
 
     // Перерисовывать канвас при любом изменении меток (undo/reset/etc)
     document.addEventListener('counter:changed', () => this.redraw());
+  },
+
+  /* ---------- Pinch / pan ---------- */
+  _pdown(e) {
+    if (!this.photoImg) return;
+    this._pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this._pointers.size === 2) {
+      this._tapStart = null; // это pinch, не тап
+      const pts = [...this._pointers.values()];
+      this._lastPinch = {
+        d: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
+        cx: (pts[0].x + pts[1].x) / 2,
+        cy: (pts[0].y + pts[1].y) / 2,
+      };
+    }
+  },
+
+  _pmove(e) {
+    if (!this._pointers.has(e.pointerId)) return;
+    this._pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this._pointers.size === 2) {
+      // pinch: масштаб + панорама по центру пальцев
+      const pts = [...this._pointers.values()];
+      const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const cx = (pts[0].x + pts[1].x) / 2, cy = (pts[0].y + pts[1].y) / 2;
+      if (this._lastPinch && this._lastPinch.d > 0) {
+        const k = d / this._lastPinch.d;
+        this._zoomAt(cx - this.canvas.getBoundingClientRect().left, cy - this.canvas.getBoundingClientRect().top, k);
+      }
+      this._lastPinch = { d, cx, cy };
+      e.preventDefault();
+    }
+  },
+
+  _pup(e) {
+    this._pointers.delete(e.pointerId);
+    if (this._pointers.size < 2) this._lastPinch = null;
+    if (this._tapStart && this._tapStart.id === e.pointerId && this._pointers.size === 0) {
+      const moved = Math.hypot(e.clientX - this._tapStart.x, e.clientY - this._tapStart.y);
+      const dt = Date.now() - this._tapStart.t;
+      this._tapStart = null;
+      if (moved < 10 && dt < 600) this._handleTap(e);
+    }
+  },
+
+  /** Зум вокруг точки (координаты канваса) */
+  _zoomAt(sx, sy, factor) {
+    const before = this._toPhoto(sx, sy);
+    const z = Math.max(this.MIN_ZOOM, Math.min(this.MAX_ZOOM, this.zoom * factor));
+    if (z === this.zoom) return;
+    this.zoom = z;
+    const after = this._toPhoto(sx, sy);
+    const zx = this.scaleX * this.zoom, zy = this.scaleY * this.zoom;
+    // сдвигаем pan, чтобы точка под пальцем осталась на месте
+    this.panX += (after.x - before.x) * zx;
+    this.panY += (after.y - before.y) * zy;
+    this._clampPan();
+    this.redraw();
+  },
+
+  _clampPan() {
+    // не даём увести фото за пределы канваса
+    const W = this.canvas.width, H = this.canvas.height;
+    const zx = this.scaleX * this.zoom, zy = this.scaleY * this.zoom;
+    const pw = this.photoW * zx, ph = this.photoH * zy;
+    const maxX = Math.max(0, (pw - W) / 2 + this.offsetX * this.zoom * 0);
+    const maxY = Math.max(0, (ph - H) / 2);
+    this.panX = Math.max(-maxX, Math.min(maxX, this.panX));
+    this.panY = Math.max(-maxY, Math.min(maxY, this.panY));
+  },
+
+  /** Сброс зума (при смене фото) */
+  resetZoom() {
+    this.zoom = 1; this.panX = 0; this.panY = 0;
   },
 
   /* ---------- Вызывается из Camera после захвата фото ---------- */
@@ -48,6 +150,7 @@ const Canvas = {
     this.photoImg = img;
     this.photoW = w;
     this.photoH = h;
+    this.resetZoom();
     this._resize(); // _resize() вызывает redraw() внутри
   },
 
@@ -58,10 +161,13 @@ const Canvas = {
     const H = this.canvas.height;
     this.ctx.clearRect(0, 0, W, H);
 
-    // Рисуем фото на канвасе
+    // Рисуем фото на канвасе (с учётом zoom/pan)
     if (this.photoImg) {
-      this.ctx.drawImage(this.photoImg, this.offsetX, this.offsetY,
-        this.photoW * this.scaleX, this.photoH * this.scaleY);
+      const zx = this.scaleX * this.zoom;
+      const zy = this.scaleY * this.zoom;
+      this.ctx.drawImage(this.photoImg,
+        this.offsetX * this.zoom + this.panX, this.offsetY * this.zoom + this.panY,
+        this.photoW * zx, this.photoH * zy);
     }
 
     // Рисуем метки
@@ -71,10 +177,7 @@ const Canvas = {
     if (this.photoW > 0 && typeof Ruler !== 'undefined') {
       const p1 = Ruler.p1, p2 = Ruler.p2;
       if (p1 || p2 || this._rulerFirst) {
-        const toScreen = (p) => ({
-          x: p.x * this.scaleX + this.offsetX,
-          y: p.y * this.scaleY + this.offsetY,
-        });
+        const toScreen = (p) => this._toScreen(p.x, p.y);
         const a = this._rulerFirst || p1;
         const b = p2;
         if (a && b) {
@@ -98,6 +201,24 @@ const Canvas = {
         }
       }
     }
+  },
+
+  /** Фото-пиксели → координаты канваса (с учётом zoom/pan) */
+  _toScreen(px, py) {
+    return {
+      x: px * this.scaleX * this.zoom + this.offsetX * this.zoom + this.panX,
+      y: py * this.scaleY * this.zoom + this.offsetY * this.zoom + this.panY,
+    };
+  },
+
+  /** Координаты канваса → фото-пиксели (с учётом zoom/pan) */
+  _toPhoto(sx, sy) {
+    const zx = this.scaleX * this.zoom;
+    const zy = this.scaleY * this.zoom;
+    return {
+      x: (sx - this.offsetX * this.zoom - this.panX) / zx,
+      y: (sy - this.offsetY * this.zoom - this.panY) / zy,
+    };
   },
 
   /* ---------- Очистка ---------- */
@@ -146,9 +267,10 @@ const Canvas = {
     const cy = e.clientY - rect.top;
 
     // Конвертировать координаты канваса → доли фото (0..1)
-    // чтобы метки не съезжали при ресайзе / повороте
-    const imgX = (cx - this.offsetX) / this.scaleX;
-    const imgY = (cy - this.offsetY) / this.scaleY;
+    // чтобы метки не съезжали при ресайзе / повороте; с учётом zoom/pan
+    const pp = this._toPhoto(cx, cy);
+    const imgX = pp.x;
+    const imgY = pp.y;
     const fx = imgX / this.photoW;
     const fy = imgY / this.photoH;
 
@@ -203,7 +325,7 @@ const Canvas = {
     const marks = Counter.marks;
     if (marks.length === 0) return -1;
     const minSide = Math.min(this.photoW, this.photoH);
-    const cssScale = this.scaleX; // фото-пиксели → CSS-пиксели на экране
+    const cssScale = this.scaleX * this.zoom; // фото-пиксели → CSS-пиксели
     if (!(cssScale > 0)) return -1; // канвас ещё не отрисован/не виден
     const MIN_HIT_CSS = 18;
     // проверяем метку в долях min(W,H); дистанция переводится в CSS-px
@@ -220,15 +342,16 @@ const Canvas = {
 
   /** Нарисовать одну метку */
   _drawMark(mark, idx) {
-    // Конвертировать доли фото → координаты канваса
-    const x = mark.fx * this.photoW * this.scaleX + this.offsetX;
-    const y = mark.fy * this.photoH * this.scaleY + this.offsetY;
+    // Конвертировать доли фото → координаты канваса (с учётом zoom/pan)
+    const sp = this._toScreen(mark.fx * this.photoW, mark.fy * this.photoH);
+    const x = sp.x;
+    const y = sp.y;
 
-    // Радиус: если детектор записал fr (доля min(W,H)) — рисуем по размеру камня
-    // (но не мельче 6 px визуально), иначе — ручная метка фиксированного размера.
+    // Радиус: 1.0× размер камня (fr — доля min(W,H)), не мельче 5 px,
+    // для ручных меток — 20 px.
     const minSide = Math.min(this.photoW, this.photoH);
-    const autoR = mark.fr ? mark.fr * minSide * this.scaleX : 0;
-    const r = Math.max(6, autoR || 20);
+    const autoR = mark.fr ? mark.fr * minSide * this.scaleX * this.zoom : 0;
+    const r = Math.max(5, autoR || 20);
     const glow = r * 1.5;
     const color = mark.type === 'clear' ? '#4fc3f7' : '#ff6e9f';
 
@@ -241,20 +364,29 @@ const Canvas = {
     this.ctx.arc(x, y, glow, 0, Math.PI * 2);
     this.ctx.fill();
 
-    // Кружок
+    // Контур: тонкая линия (1.5–2 px) — не перекрывает соседние камни
     this.ctx.strokeStyle = color;
-    this.ctx.lineWidth = 3;
+    this.ctx.lineWidth = Math.max(1.5, Math.min(2, r * 0.15));
     this.ctx.beginPath();
     this.ctx.arc(x, y, r, 0, Math.PI * 2);
     this.ctx.stroke();
 
-    // Номер
-    const num = idx + 1;
-    this.ctx.fillStyle = '#fff';
-    this.ctx.font = 'bold 11px -apple-system, sans-serif';
-    this.ctx.textAlign = 'center';
-    this.ctx.textBaseline = 'middle';
-    this.ctx.fillText(num, x, y);
+    // Номер: рисуем только если круг достаточно большой (иначе цифра
+    // перекрывает соседние камни и саму метку). Шрифт × радиус.
+    if (this.showLabels !== false && r >= 9) {
+      const num = idx + 1;
+      const fs = Math.max(8, Math.min(10, Math.round(r * 0.85)));
+      this.ctx.font = `bold ${fs}px -apple-system, sans-serif`;
+      this.ctx.textAlign = 'center';
+      this.ctx.textBaseline = 'middle';
+      const tw = this.ctx.measureText(num).width;
+      const padX = 1.5;
+      this.ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      this._roundRect(this.ctx, x - tw / 2 - padX, y - fs * 0.6, tw + padX * 2, fs * 1.2, 2.5);
+      this.ctx.fill();
+      this.ctx.fillStyle = '#fff';
+      this.ctx.fillText(num, x, y);
+    }
   },
 
   /* ================================================================

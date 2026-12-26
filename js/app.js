@@ -58,6 +58,17 @@ const App = {
     }
     document.addEventListener('ruler:calibrated', () => this._updateRulerInfo());
 
+    // Кнопка «Номера» — показать/скрыть номера меток (в плотной куче они мешают)
+    const labelsBtn = document.getElementById('btn-labels');
+    if (labelsBtn) {
+      labelsBtn.addEventListener('click', () => {
+        Canvas.showLabels = Canvas.showLabels === false ? true : false;
+        labelsBtn.classList.toggle('labels-off', Canvas.showLabels === false);
+        labelsBtn.textContent = Canvas.showLabels === false ? '🏷 Номера выкл' : '🏷 Номера';
+        Canvas.redraw();
+      });
+    }
+
     // Кнопка «Контуры» — изображение с отмеченными камнями
     document.getElementById('btn-export').addEventListener('click', () => {
       this._openExport();

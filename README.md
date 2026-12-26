@@ -117,6 +117,16 @@ Tapping an existing circle removes that stone (not just "undo the last one");
 **↩ Undo** restores the removed stone, and in the order actions happened.
 Tapping empty space adds a new manual stone.
 
+### View helpers (canvas)
+
+- **Pinch-to-zoom** (2 fingers) and **wheel zoom** — with pan; 1×–4×; the
+  tap coordinates follow the zoom, so removing/adding stones stays exact
+- **🏷 Номера** button — hides/shows the number labels; while zoomed in
+  numbers appear only on circles big enough (≥ 9 px) and never cover
+  neighbouring stones
+- Circles are drawn at the true stone size (`fr × min(canvasW, canvasH)`)
+  with a thin 1.5–2 px stroke; the number sits on a small dark pill
+
 ### Export
 
 `Canvas.exportImage()` renders a full-resolution image (native 1280×960):
