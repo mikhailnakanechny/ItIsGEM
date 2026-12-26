@@ -80,6 +80,7 @@ const Ruler = {
     this.p1 = null;
     this.p2 = null;
     this.stonePx = 0;
+    this.autoRect = null;
   },
 
   /**
@@ -99,5 +100,101 @@ const Ruler = {
     // (проверено: 675 вместо 104) — поэтому 25%.
     const pad = Math.max(12, len * 0.25);
     return { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad };
+  },
+
+  // Прямоугольник линейки, найденной автоматически (px исходного фото)
+  autoRect: null,
+
+  /**
+   * Авто-поиск линейки в кадре.
+   * Линейка = длинная однородная по цвету полоса с периодическими рисками.
+   * Ткань/фон не проходит: их полосы неоднородны по цвету и не дают
+   * стабильной периодичности рисок.
+   * @param {Uint8Array} gray — яркость (W*H)
+   * @param {Uint8Array} rgb  — RGB-байты (W*H*3)
+   * @returns {{pxPerMm:number, rect:object, step:number}|null}
+   */
+  detectAuto(gray, W, H, rgb) {
+    try {
+      const npx = W * H;
+      if (!rgb || rgb.length < npx * 3) return null;
+
+      // 1) Зелёная линейка: g заметно больше r и b.
+      //    Только такой цвет (зелёный/салатовый) считаем линейкой.
+      const isGreen = new Uint8Array(npx);
+      let greenCount = 0;
+      for (let i = 0; i < npx; i++) {
+        const r = rgb[i * 3], g = rgb[i * 3 + 1], b = rgb[i * 3 + 2];
+        if (g > r + 30 && g > b + 20 && g > 80) { isGreen[i] = 1; greenCount++; }
+      }
+      if (greenCount < npx * 0.02) return null; // линейки нет в кадре
+
+      // 2) Полоса линейки: строки, где >30% пикселей зелёные
+      let yTop = -1, yBot = -1;
+      for (let y = 0; y < H; y++) {
+        let c = 0;
+        const row = y * W;
+        for (let x = 0; x < W; x++) if (isGreen[row + x]) c++;
+        if (c > W * 0.3) { if (yTop < 0) yTop = y; yBot = y; }
+      }
+      if (yTop < 0) return null;
+
+      // 3) Риски: нижняя часть полосы линейки (там, где насечки).
+      //    Профиль = минимум яркости по столбцу в области рисок.
+      const bandTop = yTop;
+      const bandBot = yBot;
+      const bandH = bandBot - bandTop + 1;
+      const tickTop = Math.max(0, bandBot - Math.round(bandH * 0.25));
+      const tickBot = bandBot;
+      const colMin = new Float32Array(W);
+      for (let x = 0; x < W; x++) {
+        let mn = 255;
+        for (let y = tickTop; y <= tickBot; y++) {
+          const v = gray[y * W + x];
+          if (v < mn) mn = v;
+        }
+        colMin[x] = mn;
+      }
+      // порог = 15-й перцентиль
+      const sorted = Array.from(colMin).sort((a, b) => a - b);
+      const thr = sorted[Math.floor(W * 0.15)];
+      const peaks = [];
+      let x = 2;
+      while (x < W - 2) {
+        if (colMin[x] <= thr && colMin[x] <= colMin[x - 1] && colMin[x] <= colMin[x + 1]) {
+          let j = x;
+          while (j < W - 2 && colMin[j] <= thr) j++;
+          peaks.push(Math.round((x + j) / 2));
+          x = j;
+        } else x++;
+      }
+      if (peaks.length < 20) return null;
+      const diffs = [];
+      for (let i = 1; i < peaks.length; i++) diffs.push(peaks[i] - peaks[i - 1]);
+      diffs.sort((a, b) => a - b);
+      // медиана шага: риски 1 мм, шаг ~4..20 px
+      const step = diffs[Math.floor(diffs.length / 2)];
+      if (!(step >= 4 && step <= 20)) return null;
+      // регулярность: большинство шагов близки к медиане
+      let good = 0;
+      for (const d of diffs) if (Math.abs(d - step) <= Math.max(1, step * 0.3)) good++;
+      if (good / diffs.length < 0.55) return null;
+
+      // 5) Прямоугольник линейки — вся её полоса (верх до низа + запас)
+      const pad = Math.max(4, Math.round(bandH * 0.15));
+      return {
+        pxPerMm: step,
+        step: step,
+        ticks: peaks.length,
+        rect: {
+          x0: 0,
+          y0: Math.max(0, bandTop - pad),
+          x1: W,
+          y1: Math.min(H, bandBot + pad),
+        },
+      };
+    } catch (e) {
+      return null;
+    }
   },
 };

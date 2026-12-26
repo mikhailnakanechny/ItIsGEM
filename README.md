@@ -53,7 +53,7 @@
 | PWA | `manifest.json` + Service Worker + icons |
 | Hosting | GitHub Pages (HTTPS) |
 | CI/CD | GitHub Actions (`deploy.yml`) — push to `main` auto-deploys |
-| Tests | 7 pages in `tests/detect/` — 111 assertions |
+| Tests | 8 pages in `tests/detect/` — 121 assertions |
 
 ---
 
@@ -88,9 +88,15 @@ pipeline that works under warm or cool lighting and on any tray color:
 
 ### Scale calibration with a ruler (recommended)
 
-Put a physical ruler in the frame next to the stones. Press **📏 Ruler**,
-tap two ruler ticks (e.g. 0 and 50), enter the distance in mm — the app
-computes **px per mm** and:
+Put a physical ruler in the frame next to the stones.
+
+**Automatic:** if the ruler is a green one (the common school ruler), Auto
+finds it by itself — its band is excluded and the tick spacing gives
+**px per mm** (no taps needed).
+**Manual:** press **📏 Ruler**, tap two ruler ticks (e.g. 0 and 50), enter
+the distance in mm — works for any ruler colour.
+
+Either way the app:
 
 - excludes the ruler band from detection (its digits/ticks are not stones)
 - auto-sizes the detector from the found stones (median radius) and shows

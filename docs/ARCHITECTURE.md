@@ -101,9 +101,16 @@ Adaptive **background-delta + distance transform + local maxima** pipeline
 `Ruler` stores two tapped ruler ticks (`p1`, `p2`, in source px) and the
 distance in mm between them → `pxPerMm = |p2-p1| / mm`. From that:
 
+- `detectAuto(gray, W, H, rgb)` — automatic mode for a **green** ruler: finds
+  the green band (g > r+30, g > b+20, g > 80, ≥2% of pixels, rows >30%
+  green), takes the bottom 25% of the band as the tick area, column-min
+  profile + 15th-percentile threshold → peaks → median spacing = px/mm
+  (regularity check ≥55%). Returns null on photos without a green ruler
 - `getRulerRect()` — a band around the segment (padding 25% of its length)
   is zeroed in the mask, so ruler digits/ticks never become stones
   (smaller padding fragments the ruler mask and explodes the peaks)
+- `autoRect` — the automatically found ruler band (full width, top to the
+  band bottom + 15%); `Ruler.reset()` clears it
 - app auto-sizes the detector from the median detected radius
   (`stonePx` in source px) and shows the mean diameter in mm
 - `Detector.detect(src, w, h, { stonePx, rulerRect })`: `stonePx` sets
@@ -112,6 +119,7 @@ distance in mm between them → `pxPerMm = |p2-p1| / mm`. From that:
 
 The `Stone size` slider (XS/S/M/L → divisor 220/150/100/65; smaller divisor
 → larger `minDist`) remains the **fallback** when no ruler is calibrated.
+Auto-detect runs first in `_runAutoDetect()`; manual `📏 Ruler` overrides it.
 `_dedupe` is gone — distance-transform peaks are already distinct.
 
 ## Tap-to-remove

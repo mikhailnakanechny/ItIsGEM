@@ -1,0 +1,56 @@
+<!DOCTYPE html><html><body><pre id="out">...</pre>
+<script src="../../js/ruler.js"></script>
+<script src="../../js/detector.js"></script>
+<script>
+(async function () {
+  const out = document.getElementById('out');
+  const lines = [];
+  let pass = 0, fail = 0;
+  function log(s) { lines.push(s); out.textContent = lines.join('\n'); out.setAttribute('data-res', lines.join(' | ')); }
+  function eq(name, got, exp) {
+    const ok = JSON.stringify(got) === JSON.stringify(exp);
+    if (ok) pass++; else fail++;
+    log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ': got ' + JSON.stringify(got) + ' expected ' + JSON.stringify(exp)));
+  }
+  function grayRgb(img) {
+    const W = img.naturalWidth, H = img.naturalHeight;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(0, 0, W, H).data;
+    const gray = new Uint8Array(W * H), rgb = new Uint8Array(W * H * 3);
+    for (let i = 0; i < W * H; i++) {
+      gray[i] = (d[i*4]*0.3 + d[i*4+1]*0.6 + d[i*4+2]*0.1) | 0;
+      rgb[i*3] = d[i*4]; rgb[i*3+1] = d[i*4+1]; rgb[i*3+2] = d[i*4+2];
+    }
+    return { gray, rgb, W, H };
+  }
+  try {
+    await Detector.init();
+    Ruler.reset();
+    // 1) ruler photo → auto-detect finds the green ruler and a sane px/mm
+    const img = new Image(); img.src = '../photo_2026-12-26%2019.06.48.jpeg';
+    await new Promise((r, j) => { img.onload = r; img.onerror = j; });
+    const g1 = grayRgb(img);
+    const auto = Ruler.detectAuto(g1.gray, g1.W, g1.H, g1.rgb);
+    eq('ruler photo: auto detected', !!auto, true);
+    eq('ruler photo: px/mm in 5..10', auto && auto.pxPerMm >= 5 && auto.pxPerMm <= 10, true);
+    eq('ruler photo: rect covers top band', auto && auto.rect.y0 === 0 && auto.rect.y1 > 100, true);
+    // detection with auto rect + auto stone size < detection without ruler exclusion
+    const noRuler = Detector.detect(img, g1.W, g1.H, { sizeDiv: 100 });
+    const withRuler = Detector.detect(img, g1.W, g1.H, { rulerRect: auto.rect });
+    eq('ruler exclusion lowers count', withRuler.length < noRuler.length, true);
+    eq('ruler exclusion keeps stones', withRuler.length > 50, true);
+
+    // 2) photos without a ruler → no auto calibration (no false positives)
+    for (const [nm, f] of [['sample', '../telegram-cloud-photo-size-2-5296576196990675114-y.jpg'], ['real2', '../real-test-2.jpg'], ['third', '../telegram-cloud-photo-size-2-5294289715316074444-y.jpg']]) {
+      const im = new Image(); im.src = f;
+      await new Promise((r, j) => { im.onload = r; im.onerror = j; });
+      const g = grayRgb(im);
+      eq(nm + ': no auto ruler detected', Ruler.detectAuto(g.gray, g.W, g.H, g.rgb), null);
+    }
+    log('RESULT: pass=' + pass + ' fail=' + fail);
+  } catch (e) {
+    log('ERR ' + (e && e.stack ? e.stack : e));
+  }
+})();
+</script></body></html>

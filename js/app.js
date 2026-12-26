@@ -299,7 +299,31 @@ const App = {
       // размер камня: из линейки (stonePx, px исходного фото), иначе
       // фолбэк — слайдер «Stone Size» (XS/S/M/L → 220/150/100/65)
       const sizeDiv = this._getSizeDiv();
-      const calibrated = typeof Ruler !== 'undefined' && Ruler.isCalibrated();
+      let calibrated = typeof Ruler !== 'undefined' && Ruler.isCalibrated();
+      // Линейка в кадре «всегда»: если пользователь её не отмечал руками,
+      // пробуем найти автоматически (зелёная линейка с рисками).
+      if (!calibrated && typeof Ruler !== 'undefined' && Ruler.detectAuto) {
+        try {
+          const c = document.createElement('canvas');
+          c.width = w; c.height = h;
+          const cctx = c.getContext('2d');
+          cctx.drawImage(img, 0, 0);
+          const d = cctx.getImageData(0, 0, w, h).data;
+          const gray = new Uint8Array(w * h), rgb = new Uint8Array(w * h * 3);
+          for (let i = 0; i < w * h; i++) {
+            gray[i] = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.6 + d[i * 4 + 2] * 0.1) | 0;
+            rgb[i * 3] = d[i * 4];
+            rgb[i * 3 + 1] = d[i * 4 + 1];
+            rgb[i * 3 + 2] = d[i * 4 + 2];
+          }
+          const auto = Ruler.detectAuto(gray, w, h, rgb);
+          if (auto && auto.pxPerMm > 0) {
+            Ruler.pxPerMm = auto.pxPerMm;
+            Ruler.autoRect = auto.rect;
+            calibrated = true;
+          }
+        } catch (e) { /* авто-поиск линейки не критичен */ }
+      }
       const opts = { sizeDiv };
       if (calibrated) {
         opts.rulerRect = Ruler.getRulerRect(); // не считать линейку камнями
