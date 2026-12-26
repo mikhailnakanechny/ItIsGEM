@@ -172,29 +172,6 @@ const Detector = {
       mask = new cv.Mat();
       cv.morphologyEx(opened, mask, cv.MORPH_CLOSE, kOpen);
 
-      // TOPHAT по каналу L — яркие блики граней бесцветных камней.
-      // На светлом/нейтральном фоне ΔE может быть мал, но блики торчат
-      // ярче локального фона → добавляем их к маске (OR).
-      let kTop = null, tophat = null, topBin = null;
-      try {
-        kTop = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(15, 15));
-        tophat = new cv.Mat();
-        cv.morphologyEx(chanL, tophat, cv.MORPH_TOPHAT, kTop);
-        topBin = new cv.Mat();
-        cv.threshold(tophat, topBin, 28, 255, cv.THRESH_BINARY);
-        const kSmall = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(3, 3));
-        const topOpen = new cv.Mat();
-        cv.morphologyEx(topBin, topOpen, cv.MORPH_OPEN, kSmall);
-        cv.bitwise_or(mask, topOpen, mask);
-        topOpen.delete(); kSmall.delete();
-      } catch (e) {
-        // TOPHAT не критичен — продолжаем без него
-      } finally {
-        if (kTop) kTop.delete();
-        if (tophat) tophat.delete();
-        if (topBin) topBin.delete();
-      }
-
       // Край кадра (лоток/стол/тень) — не камни. Обнуляем полосу у рамки,
       // иначе край даёт «огромные» круги через Distance Transform.
       const bw = Math.max(4, Math.round(Math.min(procW, procH) * 0.03));
@@ -280,33 +257,25 @@ const Detector = {
   },
 
   /**
-   * Оценка цвета фона: медиана LAB по внешнему кольцу кадра (5%–20% отступ).
-   * Камни в куче — в центре, а лоток/ткань всегда видны по краям кольца;
-   * поэтому кольцо устойчивее полного кадра даже при плотной куче.
-   * Отступ 5% обходит маскируемую полосу 3% (край кадра = стол/тень/руки).
+   * Оценка цвета фона: медиана LAB по сетке точек изображения.
+   * Углы кадра могут быть НЕ фоном (стол, тень, руки) — поэтому берём
+   * равномерную сетку и медиану (устойчив к камням, занимающим <50% площади).
+   * Дополнительно для тонких случаев: если медиана почти совпадает со
+   * средним по краям — фон ровный, подходит.
    * @returns {{L:number, a:number, b:number}}
    */
   _background(lab, W, H) {
     const Ls = [], As = [], Bs = [];
-    const inner = 0.20; // до 20% от края
-    const outer = 0.05; // после 5% от края
-    const n = 12;
-    const sample = (x, y) => {
-      x = Math.min(W - 2, Math.max(1, Math.round(x)));
-      y = Math.min(H - 2, Math.max(1, Math.round(y)));
-      const idx = (y * W + x) * 3;
-      Ls.push(lab.data[idx]);
-      As.push(lab.data[idx + 1]);
-      Bs.push(lab.data[idx + 2]);
-    };
-    for (let i = 0; i < n; i++) {
-      const t = (i + 0.5) / n;
-      // Верхняя и нижняя полосы кольца
-      sample(W * (outer + (1 - 2 * outer) * t), H * outer);
-      sample(W * (outer + (1 - 2 * outer) * t), H * (1 - outer));
-      // Левая и правая полосы кольца (только между верхними/нижними полосами)
-      sample(W * outer, H * (inner + (1 - 2 * inner) * t));
-      sample(W * (1 - outer), H * (inner + (1 - 2 * inner) * t));
+    const gx = 12, gy = 10;
+    for (let i = 0; i < gx; i++) {
+      for (let j = 0; j < gy; j++) {
+        const x = Math.min(W - 2, Math.max(1, Math.round((i + 0.5) * W / gx)));
+        const y = Math.min(H - 2, Math.max(1, Math.round((j + 0.5) * H / gy)));
+        const idx = (y * W + x) * 3;
+        Ls.push(lab.data[idx]);
+        As.push(lab.data[idx + 1]);
+        Bs.push(lab.data[idx + 2]);
+      }
     }
     const med = (arr) => {
       arr.sort((a, b) => a - b);

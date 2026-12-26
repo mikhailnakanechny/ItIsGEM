@@ -77,14 +77,11 @@ Adaptive **background-delta + distance transform + local maxima** pipeline
 
 1. **Downscale**: resize to `max(W,H) ≤ 1024` (`cv.resize`, INTER_AREA);
    output coordinates are normalized fractions `fx/fy = x/W`, `y/H`
-2. **Background**: median LAB color sampled on an **outer ring** (5%–20%
-   inset from the frame edges — tray/cloth always visible there, so a dense
-   pile in the centre cannot skew the background)
+2. **Background**: median LAB color sampled on a 12×10 grid across the image
+   (robust to gems covering <50% of the frame; corners may be table/wood)
 3. **Mask**: `ΔE = sqrt(dL² + da² + db²)` from the background in LAB
    (`absdiff` + `magnitude`), Gaussian blur 3×3, Otsu threshold
-   (`min 18`), `morphologyEx` open(3×3) + close(3×3);
-   `MORPH_TOPHAT` (15×15) on the L channel adds specular glints and is
-   OR-ed into the mask (clear stones on light/neutral felt)
+   (`min 18`), `morphologyEx` open(3×3) + close(3×3)
 4. **Peaks**: `cv.distanceTransform(mask, dist, DIST_L2, 5)`; dilate the
    distance map with an ellipse of `minDist` (stone diameter in px) and keep
    pixels where `dist === dilated` and `dist ≥ minDist × MIN_RADIUS_RATIO`

@@ -75,12 +75,11 @@ ItIsGEM/
 
 1. **Уменьшение**: `cv.resize` до `max(W,H) ≤ 1024` (INTER_AREA);
    координаты результата — доли `fx/fy = x/W, y/H`
-2. **Фон**: медиана LAB по **внешнему кольцу** кадра (отступ 5%–20% от
-   краёв) — там всегда виден лоток/ткань, плотная куча в центре не сбивает фон
+2. **Фон**: медиана LAB по сетке 12×10 точек изображения (устойчиво,
+   даже если углы — стол/дерево)
 3. **Маска**: `ΔE = sqrt(dL² + da² + db²)` от фона в LAB (`absdiff` +
    `magnitude`), Gaussian blur 3×3, порог Otsu (`min 18`),
-   `morphologyEx` open(3×3) + close(3×3); `MORPH_TOPHAT` (15×15) по каналу L
-   добавляет блики граней, OR в маску
+   `morphologyEx` open(3×3) + close(3×3)
 4. **Пики**: `cv.distanceTransform(mask, dist, DIST_L2, 5)`; dilate карты
    эллипсом `minDist` и оставить пиксели `dist === dilated` и
    `dist ≥ minDist × MIN_RADIUS_RATIO` (0.38; переопределяется
