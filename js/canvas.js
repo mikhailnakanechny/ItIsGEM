@@ -67,6 +67,8 @@ const Canvas = {
   /* ---------- Очистка ---------- */
   clear() {
     this.photoImg = null;
+    this.photoW = 0;
+    this.photoH = 0;
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
   },
 

@@ -225,7 +225,7 @@ const App = {
       Counter.reset();
       marks.forEach(m => {
         Counter.currentMode = m.type;
-        Counter.addMark(m.fx, m.fy);
+        Counter.addMark(m.fx, m.fy, m.r);
       });
 
       const c = Counter.getCounts();

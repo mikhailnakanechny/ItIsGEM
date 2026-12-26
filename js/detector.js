@@ -128,19 +128,23 @@ const Detector = {
   /**
    * Построить бинарную маску по HSV-диапазонам.
    * Несколько диапазонов (например, красный = 0-10 и 170-180) объединяются.
+   * Граничные Scalar-Mat'ы (размер с изображение!) удаляются сразу после inRange —
+   * иначе на каждом вызове утекает несколько мегабайт wasm-памяти.
    */
   _colorMask(hsv, W, H, ranges, sMin, vMin) {
-    let mask = new cv.Mat();
-    cv.inRange(hsv,
-      new cv.Mat(H, W, cv.CV_8UC3, new cv.Scalar(ranges[0][0], sMin, vMin)),
-      new cv.Mat(H, W, cv.CV_8UC3, new cv.Scalar(ranges[0][1], 255, 255)),
-      mask);
-    for (let i = 1; i < ranges.length; i++) {
+    const oneRange = (lo, hi) => {
       const m = new cv.Mat();
-      cv.inRange(hsv,
-        new cv.Mat(H, W, cv.CV_8UC3, new cv.Scalar(ranges[i][0], sMin, vMin)),
-        new cv.Mat(H, W, cv.CV_8UC3, new cv.Scalar(ranges[i][1], 255, 255)),
-        m);
+      const low = new cv.Mat(H, W, cv.CV_8UC3, new cv.Scalar(lo, sMin, vMin));
+      const high = new cv.Mat(H, W, cv.CV_8UC3, new cv.Scalar(hi, 255, 255));
+      cv.inRange(hsv, low, high, m);
+      low.delete();
+      high.delete();
+      return m;
+    };
+
+    let mask = oneRange(ranges[0][0], ranges[0][1]);
+    for (let i = 1; i < ranges.length; i++) {
+      const m = oneRange(ranges[i][0], ranges[i][1]);
       const merged = new cv.Mat();
       cv.add(mask, m, merged);
       m.delete();
