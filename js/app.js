@@ -222,9 +222,19 @@ const App = {
       Toast.show('⚠️ Сначала сделайте снимок');
       return;
     }
+    // Повторное нажатие во время калибровки — выйти из режима
+    if (Canvas.rulerMode) {
+      Canvas.rulerMode = false;
+      Canvas._rulerFirst = null;
+      Toast.show('📏 Калибровка отменена');
+      Canvas.redraw();
+      return;
+    }
+    // Не сбрасываем прежнюю калибровку заранее: если пользователь передумает
+    // после первого тапа, старая px/мм останется. Сбросим только при успехе
+    // (новые точки перезапишут p1/p2 через Ruler.setPoints).
     Canvas.rulerMode = true;
     Canvas._rulerFirst = null;
-    if (typeof Ruler !== 'undefined') Ruler.reset();
     Toast.show('📏 Отметьте два деления линейки (0 и 50 мм)');
     Canvas.redraw();
   },
@@ -268,6 +278,11 @@ const App = {
       return;
     }
     if (this._autoBusy) return; // защита от повторного запуска
+
+    // Если пользователь был в режиме линейки и не закончил — выходим из него,
+    // иначе следующий тап по камню попадёт в калибровку.
+    Canvas.rulerMode = false;
+    Canvas._rulerFirst = null;
 
     const btn = document.getElementById('btn-auto');
     this._autoBusy = true;

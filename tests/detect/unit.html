@@ -116,11 +116,15 @@
     Ruler.setMm(50);
     eq('ruler setPoints ok', Ruler.setPoints({x:0,y:0},{x:375,y:0}), true);
     eq('ruler 375px/50mm = 7.5 px/mm', Math.round(Ruler.pxPerMm * 100) / 100, 7.5);
-    Ruler.setMm(100);
-    eq('ruler mm change → 3.75 px/mm', Math.round(Ruler.pxPerMm * 100) / 100, 3.75);
-    Ruler.setMm(50);
     Ruler.setStoneMm(2);
     eq('ruler stone 2mm → 15 px', Math.round(Ruler.stonePx), 15);
+    Ruler.setMm(100);
+    eq('ruler mm change → 3.75 px/mm', Math.round(Ruler.pxPerMm * 100) / 100, 3.75);
+    eq('mm change invalidates stonePx', Ruler.stonePx, 0);
+    Ruler.setMm(50);
+    Ruler.setPoints({x:0,y:0},{x:375,y:0});
+    Ruler.setStoneMm(2);
+    eq('new points invalidate stonePx', (Ruler.setPoints({x:0,y:0},{x:300,y:0}), Ruler.stonePx), 0);
     eq('ruler rect present', !!Ruler.getRulerRect(), true);
     Ruler.reset();
     eq('ruler reset clears calibration', Ruler.isCalibrated(), false);

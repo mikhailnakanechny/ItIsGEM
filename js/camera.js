@@ -108,6 +108,12 @@ const Camera = {
   resetToCamera() {
     Counter.reset();
     Canvas.clear();
+    // Калибровка привязана к конкретному кадру: новый снимок = новый масштаб
+    if (typeof Ruler !== 'undefined') Ruler.reset();
+    Canvas.rulerMode = false;
+    Canvas._rulerFirst = null;
+    // сбросить индикатор «📏 X px/мм» в шапке
+    document.dispatchEvent(new CustomEvent('ruler:calibrated'));
     this.$photoPreview.classList.add('hidden');
     this.video.style.display = 'block';
     this.hasPhoto = false;

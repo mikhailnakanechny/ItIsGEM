@@ -38,6 +38,8 @@ const Ruler = {
     if (!(d > 0)) return false;
     this.p1 = { x: p1.x, y: p1.y };
     this.p2 = { x: p2.x, y: p2.y };
+    // Новые точки — новый масштаб: старый авто-размер камня больше не годится
+    this.stonePx = 0;
     this._recompute();
     return this.pxPerMm > 0;
   },
@@ -47,6 +49,8 @@ const Ruler = {
     const v = Number(mm);
     if (isFinite(v) && v > 0) {
       this.mm = v;
+      // Масштаб изменился → авто-размер камня пересчитается
+      this.stonePx = 0;
       this._recompute();
     }
   },
