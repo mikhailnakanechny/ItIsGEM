@@ -64,6 +64,7 @@
         <button id="btn-color-mode" class="mode-btn" title="Цветной">◆ Цветной</button>
       </div>
       <div class="actions">
+        <button id="btn-calc" class="action-btn calc-btn" title="Подвести итог">📊 Подсчёт</button>
         <button id="btn-undo" class="action-btn" title="Отмена" disabled>↩ Отмена</button>
         <button id="btn-reset" class="action-btn danger" title="Сброс">🗑 Сброс</button>
         <button id="btn-save-test" class="action-btn primary" style="background:#00c853;box-shadow:0 0 16px rgba(0,200,83,0.4);">💾 Сохранить</button>
@@ -94,6 +95,13 @@
           if (!confirm('Сбросить все метки?')) return;
           Counter.reset();
           Toast.show('🧹 Сброшено');
+        });
+
+        document.getElementById('btn-calc').addEventListener('click', () => {
+          const c = Counter.getCounts();
+          if (c.total === 0) { Toast.show('⚠️ Нет отмеченных камней'); return; }
+          Storage.save(c);
+          Toast.show(`📊 Итого: ◇${c.clear} бесцветных + ◆${c.color} цветных = Σ${c.total}`);
         });
 
         document.getElementById('btn-save-test').addEventListener('click', () => {

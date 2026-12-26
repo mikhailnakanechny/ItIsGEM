@@ -17,6 +17,17 @@ const App = {
       Toast.show('🧹 Сброшено');
     });
 
+    // Кнопка «Подсчёт» — сохраняет замер и показывает итог
+    document.getElementById('btn-calc').addEventListener('click', () => {
+      const c = Counter.getCounts();
+      if (c.total === 0) {
+        Toast.show('⚠️ Нет отмеченных камней');
+        return;
+      }
+      Storage.save(c);
+      Toast.show(`📊 Итого: ◇${c.clear} бесцветных + ◆${c.color} цветных = Σ${c.total}`);
+    });
+
     document.getElementById('btn-history').addEventListener('click', () => {
       this._openHistory();
     });

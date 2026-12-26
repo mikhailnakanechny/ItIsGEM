@@ -242,6 +242,21 @@ body {
 
 .action-btn.danger { color: var(--danger); }
 
+.action-btn.calc-btn {
+  background: linear-gradient(135deg, #00c853, #00e676);
+  color: #000;
+  font-weight: 700;
+  font-size: 0.9rem;
+  letter-spacing: 0.5px;
+  box-shadow: 0 0 20px rgba(0,200,83,0.5);
+  flex: 1;
+}
+.action-btn.calc-btn:active { transform: scale(0.96); }
+.action-btn.calc-btn:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
 /* ---- Modal ---- */
 .modal {
   position: fixed;
