@@ -53,7 +53,7 @@
 | PWA | `manifest.json` + Service Worker + icons |
 | Hosting | GitHub Pages (HTTPS) |
 | CI/CD | GitHub Actions (`deploy.yml`) — push to `main` auto-deploys |
-| Tests | 8 pages in `tests/detect/` — 121 assertions |
+| Tests | 8 pages in `tests/detect/` — 128 assertions |
 
 ---
 
@@ -92,7 +92,8 @@ Put a physical ruler in the frame next to the stones.
 
 **Automatic:** if the ruler is a green one (the common school ruler), Auto
 finds it by itself — its band is excluded and the tick spacing gives
-**px per mm** (no taps needed).
+**px per mm** (no taps needed). A small **✕** next to the `📏` badge clears
+the calibration (e.g. if the automatic detection was wrong).
 **Manual:** press **📏 Ruler**, tap two ruler ticks (e.g. 0 and 50), enter
 the distance in mm — works for any ruler colour.
 

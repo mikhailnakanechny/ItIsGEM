@@ -110,7 +110,12 @@ distance in mm between them → `pxPerMm = |p2-p1| / mm`. From that:
   is zeroed in the mask, so ruler digits/ticks never become stones
   (smaller padding fragments the ruler mask and explodes the peaks)
 - `autoRect` — the automatically found ruler band (full width, top to the
-  band bottom + 15%); `Ruler.reset()` clears it
+  band bottom + 15%); `setPoints()`/`clearCalibration()`/`reset()` clear it
+  (manual taps override the auto rect)
+- `stepMm` — tick spacing assumption for auto mode (default 1 mm); set 2/0.5
+  for rulers with a different tick step → `pxPerMm = step / stepMm`
+- `clearCalibration()` — the **✕** button next to the 📏 badge (removes the
+  calibration without touching the photo)
 - app auto-sizes the detector from the median detected radius
   (`stonePx` in source px) and shows the mean diameter in mm
 - `Detector.detect(src, w, h, { stonePx, rulerRect })`: `stonePx` sets

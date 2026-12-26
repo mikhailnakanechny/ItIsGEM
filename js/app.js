@@ -45,6 +45,17 @@ const App = {
     if (rulerBtn) {
       rulerBtn.addEventListener('click', () => this._startRuler());
     }
+    const rulerClear = document.getElementById('btn-ruler-clear');
+    if (rulerClear) {
+      rulerClear.addEventListener('click', () => {
+        if (typeof Ruler !== 'undefined') Ruler.clearCalibration();
+        Canvas.rulerMode = false;
+        Canvas._rulerFirst = null;
+        this._updateRulerInfo();
+        Canvas.redraw();
+        Toast.show('📏 Калибровка снята');
+      });
+    }
     document.addEventListener('ruler:calibrated', () => this._updateRulerInfo());
 
     // Кнопка «Контуры» — изображение с отмеченными камнями
@@ -241,13 +252,16 @@ const App = {
 
   _updateRulerInfo() {
     const el = document.getElementById('ruler-info');
+    const clearBtn = document.getElementById('btn-ruler-clear');
     if (!el) return;
-    if (typeof Ruler !== 'undefined' && Ruler.isCalibrated()) {
+    const on = typeof Ruler !== 'undefined' && Ruler.isCalibrated();
+    if (on) {
       el.textContent = '📏 ' + Ruler.pxPerMm.toFixed(2) + ' px/мм';
       el.classList.remove('hidden');
     } else {
       el.classList.add('hidden');
     }
+    if (clearBtn) clearBtn.classList.toggle('hidden', !on);
   },
 
   /* ---------- Размер камня (подсказка детектору) ---------- */

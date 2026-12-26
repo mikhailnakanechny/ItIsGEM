@@ -470,3 +470,12 @@ body {
   font-weight: 700;
   white-space: nowrap;
 }
+
+/* ---- Ruler clear (remove calibration) ---- */
+.action-btn.ruler-clear {
+  padding: 8px 10px;
+  background: var(--surface2);
+  color: var(--text-dim);
+  font-size: 0.8rem;
+}
+.action-btn.ruler-clear.hidden { display: none; }

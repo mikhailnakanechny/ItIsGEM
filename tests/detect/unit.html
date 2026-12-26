@@ -126,6 +126,21 @@
     Ruler.setStoneMm(2);
     eq('new points invalidate stonePx', (Ruler.setPoints({x:0,y:0},{x:300,y:0}), Ruler.stonePx), 0);
     eq('ruler rect present', !!Ruler.getRulerRect(), true);
+    // autoRect: авто-прямоугольник возвращается, ручные точки его перекрывают
+    Ruler.autoRect = { x0: 0, y0: 0, x1: 100, y1: 50 };
+    eq('getRulerRect returns autoRect', JSON.stringify(Ruler.getRulerRect()), JSON.stringify({x0:0,y0:0,x1:100,y1:50}));
+    Ruler.setPoints({x:10,y:10},{x:385,y:10});
+    eq('manual setPoints clears autoRect', Ruler.autoRect, null);
+    eq('getRulerRect uses manual points after setPoints', Ruler.getRulerRect().x0 === 10 - 375 * 0.25, true);
+    // clearCalibration
+    Ruler.clearCalibration();
+    eq('clearCalibration resets pxPerMm', Ruler.pxPerMm, 0);
+    eq('clearCalibration clears autoRect', Ruler.autoRect, null);
+    // stepMm: авто-шаг 1 мм
+    Ruler.reset();
+    Ruler.stepMm = 2;
+    eq('stepMm default resets? stepMm kept', Ruler.stepMm, 2);
+    Ruler.stepMm = 1;
     Ruler.reset();
     eq('ruler reset clears calibration', Ruler.isCalibrated(), false);
 
