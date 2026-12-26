@@ -394,3 +394,37 @@ body {
   body { max-width: 480px; margin: 0 auto; }
   #app-header { border-radius: 0 0 var(--radius) var(--radius); }
 }
+/* ---- Export / result modal ---- */
+.action-btn.export-btn {
+  background: linear-gradient(135deg, #4fc3f7, #7c5cff);
+  color: #fff;
+  font-weight: 700;
+  box-shadow: 0 0 14px rgba(79,195,247,0.4);
+}
+.action-btn.export-btn:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.export-body {
+  flex: 1;
+  overflow: auto;
+  padding: 12px;
+  display: flex;
+  justify-content: center;
+  background: #000;
+}
+.export-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  display: block;
+}
+.export-actions {
+  display: flex;
+  gap: 8px;
+}
+.export-actions .action-btn {
+  flex: 1;
+  width: auto;
+}

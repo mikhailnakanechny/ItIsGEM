@@ -44,8 +44,8 @@ const Counter = {
   },
 
   /** Добавить метку (fx, fy — доли фото 0..1) */
-  addMark(fx, fy) {
-    this.marks.push({ fx, fy, type: this.currentMode });
+  addMark(fx, fy, r) {
+    this.marks.push({ fx, fy, type: this.currentMode, r: r || 0 });
     this._updateUI();
     this.hideEmptyState();
   },

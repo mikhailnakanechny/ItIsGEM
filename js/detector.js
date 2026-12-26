@@ -107,7 +107,8 @@ const Detector = {
       for (let i = 0; i < circles.cols; i++) {
         const x = circles.data32F[i * 3];
         const y = circles.data32F[i * 3 + 1];
-        marks.push({ fx: x / imgW, fy: y / imgH, type: 'color' });
+        const rad = circles.data32F[i * 3 + 2];
+        marks.push({ fx: x / imgW, fy: y / imgH, type: 'color', r: rad });
       }
       circles.delete();
       mask.delete();
@@ -167,5 +168,12 @@ const Detector = {
       if (!dup) out.push(m);
     }
     return out;
+  },
+
+  /** Сколько камней в каждом классе (для подписи на экспорте) */
+  summarize(marks) {
+    let color = 0, clear = 0;
+    for (const m of marks) { if (m.type === 'clear') clear++; else color++; }
+    return { color, clear, total: color + clear };
   },
 };

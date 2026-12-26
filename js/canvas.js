@@ -151,4 +151,148 @@ const Canvas = {
     this.ctx.textBaseline = 'middle';
     this.ctx.fillText(num, x, y);
   },
+
+  /* ================================================================
+     ЭКСПОРТ: полноразмерное изображение с контурами отмеченных камней
+     ================================================================ */
+
+  /**
+   * Собрать изображение в натуральном разрешении фото:
+   * исходный снимок + контур (круг) вокруг каждого отмеченного камня
+   * + подпись с итогами в углу.
+   * @returns {HTMLCanvasElement|null}
+   */
+  exportImage() {
+    if (!this.photoImg || this.photoW <= 0) return null;
+
+    const W = this.photoW;
+    const H = this.photoH;
+    const out = document.createElement('canvas');
+    out.width = W;
+    out.height = H;
+    const ctx = out.getContext('2d');
+
+    // 1. Исходное фото
+    ctx.drawImage(this.photoImg, 0, 0, W, H);
+
+    const marks = Counter.marks;
+    if (marks.length === 0) return out;
+
+    // 2. Контуры камней. Радиус круга — из метки (детектор записал радиус
+    //    найденного круга), для ручных меток — значение по умолчанию.
+    const defaultR = Math.max(3, Math.round(Math.min(W, H) / 150));
+
+    // Толщина линии: тонкая, чтобы соседние камни в плотных кучах не
+    // сливались в пятно; на больших фото чуть толще.
+    const lineW = Math.max(1, Math.min(3, Math.round(Math.min(W, H) / 400)));
+
+    // Сколько меток рядом (для решения, рисовать ли ореол)
+    const dense = marks.length > Math.min(W, H) / 2;
+
+    // Основные контуры: синие — бесцветные, розовые — цветные.
+    // Тёмный ореол — только if меток немного (иначе плотные кучи
+    // превращаются в чёрное пятно).
+    for (const m of marks) {
+      const x = m.fx * W;
+      const y = m.fy * H;
+      const r = m.r && m.r > 0 ? m.r : defaultR;
+
+      if (!dense) {
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+        ctx.lineWidth = lineW * 2.5;
+        ctx.stroke();
+      }
+
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.strokeStyle = m.type === 'clear' ? '#4fc3f7' : '#ff6e9f';
+      ctx.lineWidth = lineW;
+      ctx.stroke();
+    }
+
+    // 3. Подпись с итогами (плашка в левом верхнем углу).
+    //    Ромбики ◇/◆ рисуем примитивами — не везде есть символ в шрифте.
+    const c = Counter.getCounts();
+    const fontSize = Math.max(14, Math.round(W / 36));
+    const pad = Math.round(fontSize * 0.55);
+    const gap = Math.round(fontSize * 0.35);
+    const diamond = Math.round(fontSize * 0.42);
+    const boxH = Math.round(fontSize * 1.6);
+
+    ctx.font = `bold ${fontSize}px -apple-system, sans-serif`;
+    const tClear = String(c.clear);
+    const tColor = String(c.color);
+    const tTotal = String(c.total);
+    const wClear = ctx.measureText(tClear).width;
+    const wColor = ctx.measureText(tColor).width;
+    const wTotal = ctx.measureText(tTotal).width;
+    const sigma = 'Σ';
+
+    // ширина плашки: 3 группы «ромб + число», разделённые пробелами
+    const boxW = Math.round(
+      pad * 2 +
+      diamond * 2 + gap * 3 + wClear + wColor + wTotal +
+      ctx.measureText(sigma).width + gap * 2 + gap * 2
+    );
+
+    ctx.fillStyle = 'rgba(15,15,26,0.82)';
+    this._roundRect(ctx, pad, pad, boxW, boxH, Math.round(fontSize * 0.4));
+    ctx.fill();
+
+    let x = pad * 2;
+    const cy = pad + boxH / 2;
+
+    // Ромбик-контур (бесцветные) + число
+    this._diamond(ctx, x + diamond, cy, diamond, '#4fc3f7', false);
+    x += diamond * 2 + gap;
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tClear, x, cy);
+    x += wClear + gap * 2;
+
+    // Ромбик-заливка (цветные) + число
+    this._diamond(ctx, x + diamond, cy, diamond, '#ff6e9f', true);
+    x += diamond * 2 + gap;
+    ctx.fillText(tColor, x, cy);
+    x += wColor + gap * 2;
+
+    // Σ + число
+    ctx.fillText(sigma, x, cy);
+    x += ctx.measureText(sigma).width + gap;
+    ctx.fillText(tTotal, x, cy);
+
+    return out;
+  },
+
+  /** Ромб: filled=true — заливка, false — контур */
+  _diamond(ctx, cx, cy, size, color, filled) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - size);
+    ctx.lineTo(cx + size, cy);
+    ctx.lineTo(cx, cy + size);
+    ctx.lineTo(cx - size, cy);
+    ctx.closePath();
+    if (filled) {
+      ctx.fillStyle = color;
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(1, size * 0.22);
+      ctx.stroke();
+    }
+  },
+
+  /** Скруглённый прямоугольник (для плашки) */
+  _roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  },
 };

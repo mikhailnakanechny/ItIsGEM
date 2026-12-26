@@ -69,6 +69,9 @@
         <button id="btn-auto" class="action-btn auto-btn" title="Авто-распознавание камней">
           🤖 Авто
         </button>
+        <button id="btn-export" class="action-btn export-btn" title="Картинка с контурами камней" disabled>
+          🖼 Контуры
+        </button>
         <button id="btn-undo" class="action-btn" title="Отменить последнюю метку" disabled>
           ↩ Отмена
         </button>
@@ -95,6 +98,24 @@
       </div>
       <div class="modal-footer">
         <button id="btn-clear-history" class="action-btn danger">Очистить историю</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====== EXPORT MODAL ====== -->
+  <div id="export-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>🖼 Камни с контурами</h2>
+        <button id="btn-close-export" class="close-btn">✕</button>
+      </div>
+      <div class="export-body">
+        <img id="export-img" alt="Результат с контурами камней" />
+      </div>
+      <div class="modal-footer export-actions">
+        <button id="btn-download" class="action-btn primary">⬇ Скачать</button>
+        <button id="btn-share" class="action-btn">📤 Поделиться</button>
       </div>
     </div>
   </div>

@@ -33,8 +33,32 @@ const App = {
       this._runAutoDetect();
     });
 
+    // Кнопка «Контуры» — изображение с отмеченными камнями
+    document.getElementById('btn-export').addEventListener('click', () => {
+      this._openExport();
+    });
+
     document.getElementById('btn-history').addEventListener('click', () => {
       this._openHistory();
+    });
+
+    // Модалка результата
+    document.getElementById('btn-close-export').addEventListener('click', () => {
+      this._closeExport();
+    });
+    document.querySelector('#export-modal .modal-backdrop').addEventListener('click', () => {
+      this._closeExport();
+    });
+    document.getElementById('btn-download').addEventListener('click', () => {
+      this._downloadExport();
+    });
+    document.getElementById('btn-share').addEventListener('click', () => {
+      this._shareExport();
+    });
+
+    // Кнопка «Контуры» активна, когда есть метки
+    document.addEventListener('counter:changed', (e) => {
+      document.getElementById('btn-export').disabled = !e.detail.hasMarks;
     });
 
     // Модалка истории
@@ -53,8 +77,9 @@ const App = {
 
     // Escape закрывает модалку (только когда она открыта)
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !document.getElementById('history-modal').classList.contains('hidden')) {
-        this._closeHistory();
+      if (e.key === 'Escape') {
+        if (!document.getElementById('history-modal').classList.contains('hidden')) this._closeHistory();
+        if (!document.getElementById('export-modal').classList.contains('hidden')) this._closeExport();
       }
     });
 
@@ -98,6 +123,83 @@ const App = {
         </div>
       </div>
     `).join('');
+  },
+
+  /* ---------- Экспорт картинки с контурами ---------- */
+  _openExport() {
+    if (!Counter.hasMarks()) {
+      Toast.show('⚠️ Нет отмеченных камней');
+      return;
+    }
+    const canvasEl = Canvas.exportImage();
+    if (!canvasEl) {
+      Toast.show('⚠️ Сначала сделайте снимок');
+      return;
+    }
+    this._exportCanvas = canvasEl;
+    this._exportBlob = null;
+    document.getElementById('export-img').src = canvasEl.toDataURL('image/jpeg', 0.92);
+    document.getElementById('export-modal').classList.remove('hidden');
+  },
+
+  _closeExport() {
+    document.getElementById('export-modal').classList.add('hidden');
+  },
+
+  /** Собрать Blob из результата (кешируется) */
+  _exportBlobReady() {
+    if (!this._exportCanvas) return Promise.resolve(null);
+    if (this._exportBlob) return Promise.resolve(this._exportBlob);
+    return new Promise((resolve) => {
+      this._exportCanvas.toBlob((blob) => {
+        this._exportBlob = blob;
+        resolve(blob);
+      }, 'image/jpeg', 0.92);
+    });
+  },
+
+  _exportFileName() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return `itisgem_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.jpg`;
+  },
+
+  async _downloadExport() {
+    const blob = await this._exportBlobReady();
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = this._exportFileName();
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    Toast.show('⬇ Изображение сохранено');
+  },
+
+  async _shareExport() {
+    const blob = await this._exportBlobReady();
+    if (!blob) return;
+    const file = new File([blob], this._exportFileName(), { type: 'image/jpeg' });
+    const c = Counter.getCounts();
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: 'ItIsGEM — счётчик камней',
+          text: `◇ ${c.clear} бесцветных + ◆ ${c.color} цветных = Σ ${c.total}`,
+        });
+      } else {
+        await this._downloadExport();
+      }
+    } catch (err) {
+      // Пользователь отменил share — не ошибка
+      if (err && err.name !== 'AbortError') {
+        console.error('Share error:', err);
+        Toast.show('⚠️ Не удалось поделиться');
+      }
+    }
   },
 
   /* ---------- Авто-распознавание ---------- */
