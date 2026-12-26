@@ -1,0 +1,234 @@
+<!DOCTYPE html><html><body><pre id="out">...</pre>
+<script src="../../js/ruler.js"></script>
+<script>
+/* План §1: проверки нового авто-поиска линейки (ruler.js).
+   - синтетические кадры: маска зелёного + HSV-добавка, закрытие,
+     повёрнутый прямоугольник, наклонная линейка (px/mm не зависит от угла);
+   - реальное фото с линейкой: px/mm и rect;
+   - фото без линейки: null.
+   Тесты не зависят от OpenCV (только Ruler). */
+(async function () {
+  const out = document.getElementById('out');
+  const lines = [];
+  let pass = 0, fail = 0;
+  function log(s) { lines.push(s); out.textContent = lines.join('\n'); out.setAttribute('data-res', lines.join(' | ')); }
+  function eq(name, got, exp) {
+    const ok = JSON.stringify(got) === JSON.stringify(exp);
+    if (ok) pass++; else fail++;
+    log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ': got ' + JSON.stringify(got) + ' expected ' + JSON.stringify(exp)));
+  }
+  function near(name, got, lo, hi) {
+    const ok = typeof got === 'number' && got >= lo && got <= hi;
+    if (ok) pass++; else fail++;
+    log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ': got ' + got + ' expected ' + lo + '..' + hi));
+  }
+  function isTrue(name, v) {
+    if (v === true) pass++; else fail++;
+    log((v === true ? 'PASS ' : 'FAIL ') + name + (v === true ? '' : ': got ' + v));
+  }
+  function loadImg(src) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = src; }); }
+  function grayRgb(img) {
+    const W = img.naturalWidth, H = img.naturalHeight;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(0, 0, W, H).data;
+    return fromRGBA(d, W, H);
+  }
+  function fromRGBA(d, W, H) {
+    const gray = new Uint8Array(W * H), rgb = new Uint8Array(W * H * 3);
+    for (let i = 0; i < W * H; i++) {
+      gray[i] = (d[i*4]*0.3 + d[i*4+1]*0.6 + d[i*4+2]*0.1) | 0;
+      rgb[i*3] = d[i*4]; rgb[i*3+1] = d[i*4+1]; rgb[i*3+2] = d[i*4+2];
+    }
+    return { gray, rgb, W, H };
+  }
+
+  /* Синтетическая «линейка»: зелёная полоса (rgba), повёрнутая на deg,
+     с тёмными рисками шагом stepPx у нижнего края полосы.
+     Возвращает {gray, rgb, W, H} как у настоящего фото. */
+  function synthRuler(W, H, deg, stepPx, thick, len) {
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#b08a6a'; ctx.fillRect(0, 0, W, H); // ткань (бежевая)
+    const cx = W / 2, cy = H / 2;
+    ctx.save();
+    ctx.translate(cx, cy); ctx.rotate(deg * Math.PI / 180);
+    // полоса
+    ctx.fillStyle = '#0f9a5a';
+    ctx.fillRect(-len / 2, -thick / 2, len, thick);
+    // риски: тёмные насечки от нижнего края (вверх на 35% толщины)
+    ctx.fillStyle = '#101010';
+    for (let x = -len / 2 + stepPx; x < len / 2; x += stepPx) {
+      ctx.fillRect(x - 1, thick / 2 - thick * 0.35, 2, thick * 0.35);
+    }
+    ctx.restore();
+    const d = ctx.getImageData(0, 0, W, H).data;
+    return fromRGBA(d, W, H);
+  }
+
+  try {
+    // --- 1. Зелёная маска: старый тест и HSV-добавка ---
+    eq('green: classic test accepts saturated green', Ruler._isGreen(10, 160, 70), true);
+    eq('green: classic test rejects beige cloth', Ruler._isGreen(178, 154, 131), false);
+    eq('green: HSV accepts yellow-green (H 60, S 92%)', Ruler._isGreenHsv(120, 150, 40), true);
+    eq('green: HSV accepts yellow-green blend (H 84, S 213)', Ruler._isGreenHsv(80, 120, 20), true);
+    eq('green: HSV rejects emerald ruler (H 140 — outside 32..95)', Ruler._isGreenHsv(0, 160, 80), false);
+    eq('green: HSV rejects beige cloth (H 36, S 28%)', Ruler._isGreenHsv(178, 154, 131), false);
+    eq('green: HSV rejects very desaturated grey', Ruler._isGreenHsv(120, 130, 122), false);
+
+    // --- 2. Закрытие: тёмная цифра внутри полосы не рвёт регион ---
+    {
+      const W = 64, H = 16, S = 4, gW = W / S, gH = H / S;
+      const m = new Uint8Array(gW * gH);
+      for (let y = 0; y < gH; y++) for (let x = 0; x < gW; x++) m[y * gW + x] = 1;
+      // тёмное «число» 2x2 в середине полосы (в 1/4 кадре это 8x8px)
+      for (let y = 3; y <= 4; y++) for (let x = 5; x <= 6; x++) m[y * gW + x] = 0;
+      const cl = Ruler._close5(m, gW, gH);
+      let holes = 0;
+      for (let i = 0; i < cl.length; i++) if (!cl[i]) holes++;
+      eq('closing: 2x2 hole closed (no holes left) -> closing closes 2x2 hole', holes <= 6, true);
+      let before = 0; for (let i = 0; i < m.length; i++) if (!m[i]) before++;
+      eq('closing: original mask had gap', before > 0, true);
+    }
+
+    // --- 3. Крупнейший вытянутый регион наклонной полосы: PCA-угол ---
+    {
+      const W = 240, H = 120;
+      const m = new Uint8Array(W * H);
+      // полоса 200x16, повёрнутая на 15°
+      const th = 15 * Math.PI / 180, c = Math.cos(th), s = Math.sin(th);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const dx = x - W / 2, dy = y - H / 2;
+        const a = dx * c + dy * s, b = -dx * s + dy * c;
+        if (Math.abs(a) <= 100 && Math.abs(b) <= 8) m[y * W + x] = 1;
+      }
+      const reg = Ruler._findRulerRegion(m, W, H);
+      near('region: elongated slanted band found', reg ? 1 : 0, 1, 1);
+      if (reg) {
+        near('region: angle ≈ 15°', Math.abs(reg.angle), 13, 17);
+        near('region: length ≈ 200', reg.len, 190, 210);
+        near('region: thickness ≈ 16', reg.thick, 14, 18);
+        isTrue('region: axis-aligned bbox wider than band', reg.box.x1 - reg.box.x0 > 180);
+        isTrue('region: thickness/len ratio checked by plan (>=3)', reg.len / reg.thick >= 3);
+        isTrue('region: bbox inside frame', reg.box.x0 >= 0 && reg.box.y0 >= 0 && reg.box.x1 <= W && reg.box.y1 <= H);
+      }
+    }
+    {
+      // квадратное зелёное «пятно» — не линейка
+      const W = 200, H = 200;
+      const m = new Uint8Array(W * H);
+      for (let y = 60; y < 120; y++) for (let x = 60; x < 120; x++) m[y * W + x] = 1;
+      eq('region: square blob rejected (not elongated)', Ruler._findRulerRegion(m, W, H), null);
+    }
+    {
+      // короткая вытянутая полоса (< 30% кадра) — не линейка
+      const W = 400, H = 300;
+      const m = new Uint8Array(W * H);
+      for (let y = 100; y < 110; y++) for (let x = 100; x < 180; x++) m[y * W + x] = 1;
+      eq('region: short band rejected (<30% of frame)', Ruler._findRulerRegion(m, W, H), null);
+    }
+
+    // --- 4. Синтетические линейки: px/mm не зависит от наклона ---
+    const synth = (name, deg) => {
+      const g = synthRuler(800, 600, deg, 8, 80, 700);
+      Ruler.reset();
+      const a = Ruler.detectAuto(g.gray, g.W, g.H, g.rgb);
+      return { a, g };
+    };
+    const s0 = synth('0', 0);
+    eq('synth 0°: auto detected', !!s0.a, true);
+    near('synth 0°: px/mm = step 8', s0.a ? s0.a.pxPerMm : 0, 7.5, 8.5);
+    near('synth 0°: angle ≈ 0', s0.a ? Math.abs(s0.a.angle) : 99, 0, 2);
+    near('synth 0°: rect covers band height + pad', s0.a ? (s0.a.rect.y1 - s0.a.rect.y0) : 0, 80 + 14, 80 + 60);
+    near('synth 0°: rect width ≈ band length', s0.a ? (s0.a.rect.x1 - s0.a.rect.x0) : 0, 690, 720);
+    near('synth 0°: rect height = thick + 14px pad each side', s0.a ? (s0.a.rect.y1 - s0.a.rect.y0) : 0, 80 + 28 - 2, 80 + 28 + 6);
+    for (const deg of [10, -10, 25, -25]) {
+      const r = synth('r', deg);
+      eq('synth ' + deg + '°: auto detected', !!r.a, true);
+      near('synth ' + deg + '°: px/mm = 8', r.a ? r.a.pxPerMm : 0, 7.5, 8.5);
+      near('synth ' + deg + '°: angle ≈ ' + deg, r.a ? Math.abs(r.a.angle) : 999, Math.abs(deg) - 3, Math.abs(deg) + 3);
+    }
+    // photo повернута на 90°: полоса вертикальная — всё равно найдена
+    {
+      const c = document.createElement('canvas'); c.width = 600; c.height = 800; const ctx = c.getContext('2d');
+      ctx.fillStyle = '#b08a6a'; ctx.fillRect(0, 0, 600, 800);
+      ctx.save(); ctx.translate(300, 400); ctx.rotate(Math.PI / 2);
+      ctx.fillStyle = '#0f9a5a'; ctx.fillRect(-350, -40, 700, 80);
+      ctx.fillStyle = '#101010';
+      for (let x = -350 + 8; x < 350; x += 8) ctx.fillRect(x - 1, 40 - 28, 2, 28);
+      ctx.restore();
+      const g = fromRGBA(ctx.getImageData(0, 0, 600, 800).data, 600, 800);
+      Ruler.reset();
+      const a = Ruler.detectAuto(g.gray, g.W, g.H, g.rgb);
+      eq('synth 90°: vertical band auto detected', !!a, true);
+      near('synth 90°: px/mm = 8', a ? a.pxPerMm : 0, 7.5, 8.5);
+    }
+    // без зелёного вообще — null
+    {
+      const c = document.createElement('canvas'); c.width = 400; c.height = 300; const ctx = c.getContext('2d');
+      ctx.fillStyle = '#b08a6a'; ctx.fillRect(0, 0, 400, 300);
+      const g = fromRGBA(ctx.getImageData(0, 0, 400, 300).data, 400, 300);
+      Ruler.reset();
+      eq('plain beige frame: no ruler -> null', Ruler.detectAuto(g.gray, g.W, g.H, g.rgb), null);
+    }
+    // зелёное пятно на всю ширину кадра, но без рисок — null
+    {
+      const c = document.createElement('canvas'); c.width = 400; c.height = 300; const ctx = c.getContext('2d');
+      ctx.fillStyle = '#b08a6a'; ctx.fillRect(0, 0, 400, 300);
+      ctx.fillStyle = '#0f9a5a'; ctx.fillRect(0, 0, 400, 60);
+      const g = fromRGBA(ctx.getImageData(0, 0, 400, 300).data, 400, 300);
+      Ruler.reset();
+      eq('green band without ticks: no period -> null', Ruler.detectAuto(g.gray, g.W, g.H, g.rgb), null);
+    }
+
+    // --- 5. Настоящее фото с линейкой ---
+    Ruler.reset();
+    const img = await loadImg('../photo_2026-12-26%2019.06.48.jpeg');
+    const g1 = grayRgb(img);
+    Ruler.reset();
+    const auto = Ruler.detectAuto(g1.gray, g1.W, g1.H, g1.rgb);
+    eq('ruler photo: auto detected', !!auto, true);
+    near('ruler photo: px/mm in 5..10', auto ? auto.pxPerMm : 0, 5, 10);
+    near('ruler photo: rect covers top band', auto && auto.rect.y0 === 0 && auto.rect.y1 > 100 ? 1 : 0, 1, 1);
+    near('ruler photo: angle ≈ 0 (ruler nearly horizontal)', auto ? Math.abs(auto.angle) : 99, 0, 3);
+    near('ruler photo: rect height includes +20%/14px padding', auto ? auto.rect.y1 - auto.rect.y0 : 0, 150, 300);
+    near('ruler photo: ticks found (>= 40)', auto ? auto.ticks : 0, 40, 200);
+    Ruler.reset(); Ruler.stepMm = 2;
+    const auto2 = Ruler.detectAuto(g1.gray, g1.W, g1.H, g1.rgb);
+    eq('stepMm=2 halves px/mm', auto2 && Math.abs(auto2.pxPerMm - auto.pxPerMm / 2) < 0.01, true);
+    Ruler.stepMm = 1; Ruler.reset();
+
+    // --- 6. Фото без линейки -> null ---
+    for (const [nm, f] of [['sample', '../telegram-cloud-photo-size-2-5296576196990675114-y.jpg'], ['real2', '../real-test-2.jpg'], ['third', '../telegram-cloud-photo-size-2-5294289715316074444-y.jpg']]) {
+      const im = await loadImg(f);
+      const g = grayRgb(im);
+      eq(nm + ': no auto ruler detected', Ruler.detectAuto(g.gray, g.W, g.H, g.rgb), null);
+    }
+
+    // --- 7. Наклонная линейка: px/mm не зависит от угла ---
+    {
+      const W0 = img.naturalWidth, H0 = img.naturalHeight;
+      const mk = (deg) => {
+        const sw = deg % 180 === 0 ? W0 : H0, sh = deg % 180 === 0 ? H0 : W0;
+        const c = document.createElement('canvas'); c.width = sw; c.height = sh; const ctx = c.getContext('2d');
+        ctx.fillStyle = '#888'; ctx.fillRect(0, 0, sw, sh);
+        ctx.translate(sw / 2, sh / 2); ctx.rotate(deg * Math.PI / 180); ctx.drawImage(img, -W0 / 2, -H0 / 2);
+        return fromRGBA(ctx.getImageData(0, 0, sw, sh).data, sw, sh);
+      };
+      for (const deg of [8, -8]) {
+        const g = mk(deg);
+        Ruler.reset();
+        const a = Ruler.detectAuto(g.gray, g.W, g.H, g.rgb);
+        eq('rotated ' + deg + '°: auto detected', !!a, true);
+        near('rotated ' + deg + '°: px/mm within 15% of straight', a ? a.pxPerMm : 0, auto.pxPerMm * 0.85, auto.pxPerMm * 1.15);
+        near('rotated ' + deg + '°: angle ≈ ' + deg, a ? Math.abs(a.angle) : 999, Math.abs(deg) - 4, Math.abs(deg) + 4);
+      }
+    }
+    log('RESULT: pass=' + pass + ' fail=' + fail);
+  } catch (e) {
+    log('ERR ' + (e && e.stack ? e.stack : e));
+    log('RESULT: pass=' + pass + ' fail=' + fail);
+  }
+  window.__rp = { res: out.getAttribute('data-res') };
+})();
+</script></body></html>

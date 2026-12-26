@@ -20,7 +20,7 @@
   <header id="app-header">
     <div class="brand">
       <h1>💎 ItIsGEM</h1>
-      <span id="app-version" class="version" title="Версия сборки">v0.028</span>
+      <span id="app-version" class="version" title="Версия сборки">v0.029</span>
     </div>
     <div id="totals" class="totals">
       <span class="badge clear-badge" title="Бесцветные">◇ <span id="clear-count">0</span></span>
@@ -42,6 +42,8 @@
       <div id="photo-preview" class="hidden">
         <img id="photo-img" alt="Снимок" />
       </div>
+      <!-- Индикатор зума: показывается при zoom > 1; клик — сбросить -->
+      <button id="zoom-hint" class="zoom-hint hidden" title="Сбросить масштаб (или двойной тап)">🔍 2.0×</button>
     </div>
 
     <!-- Empty state -->
@@ -82,6 +84,18 @@
         </button>
         <button id="btn-labels" class="action-btn labels-btn" title="Показать/скрыть номера меток">
           🏷 Номера
+        </button>
+        <button id="btn-outliers" class="action-btn labels-btn" title="Подсвечивать подозрительные метки (крупнее остальных) жёлтым пунктирным кольцом">
+          ❓ Проверка
+        </button>
+        <!-- Рамка ROI: авто-распознавание только внутри выделенной области -->
+        <button id="btn-roi" class="action-btn roi-btn" title="Область авто-распознавания: 2 тапа по диагонали рамки (края/пальцы отсекаются)">
+          ✂️ Область
+        </button>
+        <button id="btn-roi-clear" class="action-btn ruler-clear hidden" title="Снять рамку области (считать по всему фото)">✕</button>
+        <!-- Тайлы: детекция плотных куч плитками 2×2 (опционально, по умолчанию выкл) -->
+        <button id="btn-tiles" class="action-btn tiles-btn" title="Плотные кучи (500+): поиск плитками 2×2 в натуральном разрешении с общим слиянием дублей">
+          🔍 Тайлы
         </button>
         <span id="ruler-info" class="ruler-info hidden"></span>
         <button id="btn-ruler-clear" class="action-btn ruler-clear hidden" title="Снять калибровку по линейке">✕</button>

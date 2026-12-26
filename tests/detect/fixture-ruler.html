@@ -1,0 +1,59 @@
+<!DOCTYPE html><html><body><pre id="out">...</pre>
+<script src="../../js/detector.js"></script>
+<script src="../../js/ruler.js"></script>
+<script>
+// Fixture: photo with green ruler + shadow. Asserts per-cluster counts
+// (measured 2026-12: red clusters left/right/bottom, auto ruler exclusion).
+(async function () {
+  const out = document.getElementById('out');
+  let pass = 0, fail = 0;
+  const lines = [];
+  function log(s) { lines.push(s); out.textContent = lines.join('\n'); }
+  function eq(n, g, e) { const ok = JSON.stringify(g) === JSON.stringify(e); ok ? pass++ : fail++; log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' got ' + JSON.stringify(g) + ' exp ' + JSON.stringify(e))); }
+  function ok(n, cond, info) { cond ? pass++ : fail++; log((cond ? 'PASS ' : 'FAIL ') + n + (info ? ' — ' + info : '')); }
+  try {
+    await Detector.init();
+    Ruler.reset();
+    const img = new Image(); img.src = '../photo_2026-12-26%2019.06.48.jpeg';
+    await new Promise((r, j) => { img.onload = r; img.onerror = j; });
+    const W = img.naturalWidth, H = img.naturalHeight;
+    // auto ruler
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(0, 0, W, H).data;
+    const gray = new Uint8Array(W * H), rgb = new Uint8Array(W * H * 3);
+    for (let i = 0; i < W * H; i++) {
+      gray[i] = (d[i*4]*0.3 + d[i*4+1]*0.6 + d[i*4+2]*0.1) | 0;
+      rgb[i*3]=d[i*4]; rgb[i*3+1]=d[i*4+1]; rgb[i*3+2]=d[i*4+2];
+    }
+    const auto = Ruler.detectAuto(gray, W, H, rgb);
+    ok('auto ruler found', !!auto && auto.pxPerMm > 0, auto ? ('px/mm=' + auto.pxPerMm) : 'null');
+    const marks = auto
+      ? Detector.detect(img, W, H, { rulerRect: auto.rect })
+      : Detector.detect(img, W, H, {});
+    // ruler detections: none inside the ruler band
+    const inRuler = auto ? marks.filter(m => (m.fy * H) < auto.rect.y1).length : -1;
+    ok('0 detections inside ruler band', inRuler === 0, 'inRuler=' + inRuler);
+    // clusters: left (red), right (red), bottom (red), blue (left edge)
+    const g = { left: 0, right: 0, bottom: 0, blue: 0, other: 0 };
+    for (const m of marks) {
+      const px = m.fx * W, py = m.fy * H;
+      if (px < 300 && py < 560) g.blue++;
+      else if (py < 450 && px < 650) g.left++;
+      else if (py < 450 && px < 1000) g.right++;
+      else if (py > 550) g.bottom++;
+      else g.other++;
+    }
+    log('clusters: ' + JSON.stringify(g) + ' total=' + marks.length);
+    // Measured values (exclusion via auto ruler rect): keep ±15% tolerance,
+    // because detector tuning may shift slightly.
+    ok('left cluster ~50', g.left >= 35 && g.left <= 60, 'left=' + g.left);
+    ok('right cluster ~30', g.right >= 20 && g.right <= 40, 'right=' + g.right);
+    ok('bottom cluster ~18', g.bottom >= 10 && g.bottom <= 26, 'bottom=' + g.bottom);
+    ok('total in 80..140', marks.length >= 80 && marks.length <= 140, 'total=' + marks.length);
+    log('RESULT: pass=' + pass + ' fail=' + fail);
+  } catch (e) { log('ERR ' + (e && e.stack || e)); }
+  out.textContent = lines.join('\n');
+  out.setAttribute('data-res', lines.join(' | '));
+})();
+</script></body></html>

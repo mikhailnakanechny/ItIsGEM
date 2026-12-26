@@ -501,3 +501,57 @@ body {
 .action-btn.labels-btn.labels-off {
   opacity: 0.5;
 }
+
+/* ---- Рамка ROI (область авто-распознавания) ---- */
+.action-btn.roi-btn {
+  background: #4a3d12;
+  color: #ffe082;
+  border: 1px solid rgba(255,213,79,0.4);
+}
+/* Рамка задана (не в режиме рисования) — спокойная подсветка */
+.action-btn.roi-btn.roi-set {
+  background: rgba(255,213,79,0.2);
+  color: #ffd54f;
+  border-color: #ffd54f;
+}
+/* Идёт рисование рамки — активное состояние */
+.action-btn.roi-btn.roi-on {
+  background: #ffd54f;
+  color: #1a1a2e;
+  animation: pulse 1s infinite;
+}
+
+/* ---- Тайловая детекция (плотные кучи) ---- */
+.action-btn.tiles-btn {
+  background: #1f2a44;
+  color: #90caf9;
+  border: 1px solid rgba(144,202,249,0.3);
+}
+.action-btn.tiles-btn.tiles-on {
+  background: linear-gradient(135deg, #1565c0, #42a5f5);
+  color: #fff;
+  border-color: #90caf9;
+  box-shadow: 0 0 12px rgba(66,165,245,0.45);
+}
+
+/* Индикатор масштаба поверх канваса (вверху справа): видно, что включён
+   зум; клик по нему сбрасывает вид (альтернатива двойному тапу). */
+.zoom-hint {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 6;
+  padding: 5px 10px;
+  border: 1px solid rgba(255,255,255,0.25);
+  border-radius: 20px;
+  background: rgba(15,15,26,0.72);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+.zoom-hint.hidden { display: none; }

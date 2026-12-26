@@ -53,7 +53,7 @@
 | PWA | `manifest.json` + Service Worker + icons |
 | Hosting | GitHub Pages (HTTPS) |
 | CI/CD | GitHub Actions (`deploy.yml`) — push to `main` auto-deploys |
-| Tests | 8 pages in `tests/detect/` — 128 assertions |
+| Tests | 14 pages in `tests/detect/` — 396 assertions |
 | Version | shown in the header as `v0.0NN` (commit count) |
 
 ---
@@ -124,8 +124,26 @@ Tapping empty space adds a new manual stone.
 - **🏷 Номера** button — hides/shows the number labels; while zoomed in
   numbers appear only on circles big enough (≥ 9 px) and never cover
   neighbouring stones
+- **❓ Проверка** button — flags outlier marks (fr > 2.5× median or low
+  confidence) with a dashed yellow ring so you can verify them
 - Circles are drawn at the true stone size (`fr × min(canvasW, canvasH)`)
   with a thin 1.5–2 px stroke; the number sits on a small dark pill
+- Double-tap empty space zooms in (2×); double-tap when zoomed resets
+
+### Auto-detection options
+
+- **✂️ Область** — pick a rectangular region to count: detection runs on the
+  whole photo (background stays correct) and keeps only marks inside the box
+- **🔍 Тайлы** — 2×2 overlapping tiles at native resolution for dense piles
+  (500+ stones); merged with a global NMS. Opt-in; the default path is
+  unchanged, so the sample stays at 610
+- Ruler is found automatically when it's a green ruler (see above)
+
+### Camera
+
+- Continuous autofocus (plus a points-of-interest fallback) is requested on
+  start and before capture, wrapped in try/catch — unsupported browsers
+  simply skip it
 
 ### Export
 

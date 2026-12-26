@@ -59,9 +59,14 @@ const Counter = {
     this.$btnColorMode.classList.toggle('color-active', mode === 'color');
   },
 
-  /** Добавить метку (fx, fy — доли фото 0..1) */
-  addMark(fx, fy, r, fr, type) {
+  /**
+   * Добавить метку (fx, fy — доли фото 0..1).
+   * opts.confidence — необязательная уверенность детектора 0..1:
+   * сохраняем, если передана (canvas.js подсвечивает низкую жёлтым кольцом).
+   */
+  addMark(fx, fy, r, fr, type, opts) {
     const mark = { fx, fy, type: type || this.currentMode, r: r || 0, fr: fr || 0 };
+    if (opts && typeof opts.confidence === 'number') mark.confidence = opts.confidence;
     this.marks.push(mark);
     this._pushUndo({ action: 'add', mark });
     this._updateUI();

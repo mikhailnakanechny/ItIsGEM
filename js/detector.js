@@ -27,6 +27,23 @@ const Detector = {
   // Пик считается центром камня, если его радиус ≥ minDist × это
   MIN_RADIUS_RATIO: 0.38,
 
+  // --- Самокалибровка радиуса (plan §3) ---
+  // Медианный радиус пиков dist-карты = половина диаметра камня. Используется
+  // при ВКЛЮЧЁННОМ NMS (opts.minSpacing) как более честная оценка размера
+  // камня, чем медиана радиуса всех кандидатов (включая «пол» minRadius).
+  EST_RADIUS_MIN: 2.2,
+  EST_RADIUS_MAX_FRAC: 0.06,
+  // NMS: пик гасим, если он ближе k × estRadius к уже принятому (k = opts.minSpacing)
+  NMS_SPACING: 1.35,
+
+  // Доля площади камня, до которой дырка внутри маски считается «бубликом»
+  // и заливается (opts.fillHoles, plan §2)
+  HOLE_FRAC: 0.65,
+
+  // Веса локального фона (opts.localBg, plan §2): хрома важнее яркости
+  LOCAL_W_L: 0.6,
+  LOCAL_W_C: 1.4,
+
   /**
    * Загрузить OpenCV.js (один раз).
    * Защищено таймаутом: если CDN недоступен / wasm не стартовал,
@@ -94,6 +111,16 @@ const Detector = {
    * @param {{x0:number,y0:number,x1:number,y1:number}} [opts.rulerRect] — прямоугольник (в пикселях фото),
    *        где лежит линейка: он исключается из детекции (цифры/риски — не камни)
    * @param {number} [opts.ratio] — порог радиуса пика в долях minDist (по умолчанию 0.38)
+   * @param {number} [opts.minSpacing] — ВКЛЮЧАЕТ greedy NMS (план §3): пик гасится,
+   *        если он ближе minSpacing × estRadius к уже принятому. По умолчанию ВЫКЛ:
+   *        на фото-примере 610 → 103 при 1.35 и 240 при 0.3 (см. комментарий у NMS)
+   * @param {boolean} [opts.localBg] — (план §2) вычитание локального фона:
+   *        большой GaussianBlur LAB-копии, ΔE с весом хромы 1.4 / яркости 0.6.
+   *        По умолчанию ВЫКЛ — на фото-примере даёт ~357 вместо 610.
+   * @param {boolean} [opts.fillHoles] — (план §2) заливка маленьких внутренних дырок
+   *        маски (RETR_CCOMP, holeArea < 0.65 × площади камня). По умолчанию ВЫКЛ.
+   * @param {boolean} [opts.areaFilter] — (план §2) заменить MORPH_OPEN 3×3 на
+   *        фильтр компонент по площади (< 5 px). По умолчанию ВЫКЛ.
    * @returns {{fx:number, fy:number, fr:number, type:'clear'|'color'}[]}
    */
   detect(src, imgW, imgH, opts) {
@@ -101,6 +128,10 @@ const Detector = {
     const sizeDiv = opts.sizeDiv || 100;
     // Калибровка линейкой: диаметр камня в пикселях исходного фото
     const stonePxRaw = (typeof opts.stonePx === 'number' && opts.stonePx > 0) ? opts.stonePx : 0;
+    // Опт-ины (по умолчанию — прежний пайплайн, счётчики не меняются)
+    const optLocalBg = !!opts.localBg;
+    const optFillHoles = !!opts.fillHoles;
+    const optAreaFilter = !!opts.areaFilter;
 
     // 1. Уменьшение изображения до MAX_SIDE (по большей стороне)
     const scale = Math.min(1, this.MAX_SIDE / Math.max(imgW, imgH));
@@ -121,6 +152,12 @@ const Detector = {
     let de8 = null, blur = null, bin = null, opened = null, mask = null;
     let dist = null, dil = null, peaks = null, kOpen = null, kDist = null;
     let hsv = null, hsvPlanes = null;
+    // Опт-ины: локальный фон (план §2)
+    let bgBlur = null, bgPlanes = null, bgL = null, bga = null, bgb = null;
+    let wL = null, wA = null, wB = null, cL = null, cA = null, cB = null;
+    let mL = null, mC = null, mLoc = null, lbM1 = null, lbMag = null;
+    // Опт-ины: дырки / компоненты (план §2)
+    let contours = null, hierarchy = null;
 
     try {
       // Исходный Mat → уменьшаем до рабочего размера
@@ -142,19 +179,76 @@ const Detector = {
       // 2. Фон: медиана LAB по сетке точек (устойчиво к углам-столу/тени)
       const bg = this._background(lab, procW, procH);
 
+      // minDist — диаметр камня в пикселях рабочего изображения (нужен уже
+      // раньше для заливки дырок / фильтра площади). Приоритет: stonePx
+      // (калибровка линейкой, px исходного фото) → пересчёт в рабочий
+      // масштаб; иначе фолбэк sizeDiv (220 XS / 150 S / 100 M / 65 L).
+      // Пол 2 px — чтобы фолбэк «XS» не проваливался в 1 px.
+      let minDist;
+      if (stonePxRaw > 0) {
+        minDist = Math.max(2, Math.round(stonePxRaw * scale));
+      } else {
+        minDist = Math.max(2, Math.round(Math.min(procW, procH) / sizeDiv));
+      }
+
       // 3. ΔE от фона: sqrt(dL² + da² + db²)
-      dL = this._absDiff(chanL, bg.L);
-      da = this._absDiff(chana, bg.a);
-      db = this._absDiff(chanb, bg.b);
+      if (optLocalBg) {
+        // ---- План §2: локальный фон (тени / неравномерный свет) ----
+        // Вместо одной глобальной медианы вычитаем размытую копию LAB:
+        // ядро max(41, odd(round(min(W,H)/12))) — «локальная» опора порядка
+        // 1/12 кадра; камни на таком масштабе почти не влияют на фон.
+        // Веса: хрома 1.4, яркость 0.6 — тень меняет L, а не цвет камня.
+        const k = Math.max(41, Math.round(Math.min(procW, procH) / 12));
+        const kBg = k % 2 === 0 ? k + 1 : k;
+        bgBlur = new cv.Mat();
+        cv.GaussianBlur(lab, bgBlur, new cv.Size(kBg, kBg), 0);
+        bgPlanes = new cv.MatVector();
+        cv.split(bgBlur, bgPlanes);
+        bgL = bgPlanes.get(0); bga = bgPlanes.get(1); bgb = bgPlanes.get(2);
 
-      m1 = new cv.Mat();
-      cv.magnitude(dL, da, m1);
-      mag = new cv.Mat();
-      cv.magnitude(m1, db, mag);
+        // |chan - blur(chan)| в float
+        cL = new cv.Mat(); cA = new cv.Mat(); cB = new cv.Mat();
+        cv.absdiff(chanL, bgL, cL);
+        cv.absdiff(chana, bga, cA);
+        cv.absdiff(chanb, bgb, cB);
+        wL = new cv.Mat(); wA = new cv.Mat(); wB = new cv.Mat();
+        cL.convertTo(wL, cv.CV_32F, this.LOCAL_W_L);
+        cA.convertTo(wA, cv.CV_32F, this.LOCAL_W_C);
+        cB.convertTo(wB, cv.CV_32F, this.LOCAL_W_C);
+        // ΔE_local = sqrt((0.6·dL)² + (1.4·da)² + (1.4·db)²):
+        // сначала sqrt((wL·dL)²+(wC·da)²), затем sqrt(prev²+(wC·db)²)
+        mL = new cv.Mat(); mLoc = new cv.Mat();
+        cv.magnitude(wL, wA, mL);
+        cv.magnitude(mL, wB, mLoc);
+        // ΔE_глоб — прежняя (для слияния min): считаем в тех же Mat m1/mag
+        dL = this._absDiff(chanL, bg.L);
+        da = this._absDiff(chana, bg.a);
+        db = this._absDiff(chanb, bg.b);
+        m1 = new cv.Mat();
+        cv.magnitude(dL, da, m1);
+        mag = new cv.Mat();
+        cv.magnitude(m1, db, mag);
+        // min(ΔE_local, ΔE_глоб): локальный фон ловит тени, глобальный — крупные
+        // равномерные отличия (камни на разном фоне); берём меньшее, чтобы не
+        // терять ни один из критериев. (Итог на фото-примере: 305 вместо 610 —
+        // локальный фон «смягчает» разницу камень/стол, поэтому по умолчанию ВЫКЛ.)
+        cv.min(mLoc, mag, mag);
+        de8 = new cv.Mat();
+        mag.convertTo(de8, cv.CV_8U);
+      } else {
+        dL = this._absDiff(chanL, bg.L);
+        da = this._absDiff(chana, bg.a);
+        db = this._absDiff(chanb, bg.b);
 
-      // ΔE (float, 0..~440) → 8U (clamp 255)
-      de8 = new cv.Mat();
-      mag.convertTo(de8, cv.CV_8U);
+        m1 = new cv.Mat();
+        cv.magnitude(dL, da, m1);
+        mag = new cv.Mat();
+        cv.magnitude(m1, db, mag);
+
+        // ΔE (float, 0..~440) → 8U (clamp 255)
+        de8 = new cv.Mat();
+        mag.convertTo(de8, cv.CV_8U);
+      }
 
       // Лёгкое размытие для подавления шума сенсора
       blur = new cv.Mat();
@@ -172,10 +266,74 @@ const Detector = {
 
       // Морфология: open(3x3) убирает пыль, close(3x3) заливает блики
       kOpen = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(3, 3));
-      opened = new cv.Mat();
-      cv.morphologyEx(bin, opened, cv.MORPH_OPEN, kOpen);
-      mask = new cv.Mat();
-      cv.morphologyEx(opened, mask, cv.MORPH_CLOSE, kOpen);
+      if (optAreaFilter) {
+        // ---- План §2: фильтр по площади вместо MORPH_OPEN ----
+        // Морфологическое open(3×3) срезает и маленькие камни в тени (1–2 px
+        // по радиусу). Вместо него: close(3×3) + удаление компонент площади
+        // < 5 px (пыль) — мелкие камни, прошедшие порог, остаются.
+        opened = new cv.Mat();
+        bin.copyTo(opened);
+        mask = new cv.Mat();
+        cv.morphologyEx(opened, mask, cv.MORPH_CLOSE, kOpen);
+        const lab8 = new cv.Mat();
+        const stats = new cv.Mat();
+        const cents = new cv.Mat();
+        try {
+          const nlab = cv.connectedComponentsWithStats(mask, lab8, stats, cents, 8, cv.CV_32S);
+          for (let l = 1; l < nlab; l++) {
+            if (stats.data32S[l * stats.cols + cv.CC_STAT_AREA] < 5) {
+              const x0 = stats.data32S[l * stats.cols + cv.CC_STAT_LEFT];
+              const y0 = stats.data32S[l * stats.cols + cv.CC_STAT_TOP];
+              const w0 = stats.data32S[l * stats.cols + cv.CC_STAT_WIDTH];
+              const h0 = stats.data32S[l * stats.cols + cv.CC_STAT_HEIGHT];
+              for (let y = y0; y < y0 + h0; y++) {
+                for (let x = x0; x < x0 + w0; x++) {
+                  if (lab8.data32S[y * procW + x] === l) mask.data[y * procW + x] = 0;
+                }
+              }
+            }
+          }
+        } finally {
+          lab8.delete(); stats.delete(); cents.delete();
+        }
+      } else {
+        opened = new cv.Mat();
+        cv.morphologyEx(bin, opened, cv.MORPH_OPEN, kOpen);
+        mask = new cv.Mat();
+        cv.morphologyEx(opened, mask, cv.MORPH_CLOSE, kOpen);
+      }
+
+      // ---- План §2: умная заливка дырок (RETR_CCOMP) ----
+      // Блик в центре камня делает «бублик»: distance transform видит 2 пика
+      // (двойной счёт). Заливаем только МАЛЕНЬКИЕ внутренние дырки
+      // (holeArea < 0.65 × area одного камня), большие пустоты внутри колец
+      // из слипшихся камней остаются — иначе соседние камни склеятся.
+      if (optFillHoles) {
+        contours = new cv.MatVector();
+        hierarchy = new cv.Mat();
+        try {
+          cv.findContours(mask, contours, hierarchy, cv.RETR_CCOMP, cv.CHAIN_APPROX_SIMPLE);
+          const h = hierarchy.data32S;
+          const singleArea = Math.PI * Math.pow(minDist / 2, 2);
+          const holeLimit = this.HOLE_FRAC * singleArea;
+          for (let i = 0; i < contours.size(); i++) {
+            // В CCOMP иерархия: [next, prev, child, parent]; дырка = компонент
+            // с родителем (parent != -1) и без собственных детей.
+            if (h[i * 4 + 3] === -1) continue;   // внешний контур камня — не дырка
+            const c = contours.get(i);
+            const area = cv.contourArea(c, false);
+            if (area < holeLimit) {
+              cv.drawContours(mask, contours, i, new cv.Scalar(255), -1); // -1 = залить
+              this._lastHolesFilled = (this._lastHolesFilled || 0) + 1;
+            } else {
+              this._lastHolesSkipped = (this._lastHolesSkipped || 0) + 1;
+            }
+            c.delete();
+          }
+        } finally {
+          // contours/hierarchy удаляются в finally функции; тут только не падаем
+        }
+      }
 
       // Край кадра (лоток/стол/тень) — не камни. Обнуляем полосу у рамки,
       // иначе край даёт «огромные» круги через Distance Transform.
@@ -210,16 +368,7 @@ const Detector = {
       dist = new cv.Mat();
       cv.distanceTransform(mask, dist, cv.DIST_L2, 5);
 
-      // minDist — диаметр камня в пикселях рабочего изображения.
-      // Приоритет: stonePx (калибровка линейкой, px исходного фото) → пересчёт в
-      // рабочий масштаб; иначе фолбэк sizeDiv (220 XS / 150 S / 100 M / 65 L).
-      // Пол 2 px — чтобы фолбэк «XS» не проваливался в 1 px.
-      let minDist;
-      if (stonePxRaw > 0) {
-        minDist = Math.max(2, Math.round(stonePxRaw * scale));
-      } else {
-        minDist = Math.max(2, Math.round(Math.min(procW, procH) / sizeDiv));
-      }
+      // minDist посчитан выше (до морфологии — нужен для дырок/площади)
       const ratio = (typeof opts.ratio === 'number' && opts.ratio > 0) ? opts.ratio : this.MIN_RADIUS_RATIO;
       const minRadius = minDist * ratio;
       // Потолок радиуса: при калибровке — до ~2.5 диаметров камня (чтобы не резать
@@ -264,20 +413,27 @@ const Detector = {
         }
       }
       // Greedy NMS (по желанию, opts.minSpacing): сильные пики первыми,
-      // дубликаты ближе N × медианного радиуса — вон. По умолчанию ВЫКЛ:
+      // дубликаты ближе N × estRadius — вон. По умолчанию ВЫКЛ:
       // на тестовом фото 610 камней он резко режет (610 → 103 при N=1.35,
-      // стабильно 240 уже при N=0.3) — текущая детекция уже даёт верный
-      // диапазон. Включайте, когда нужно делить плотные слипшиеся кучи.
+      // 240 при N=0.3) — текущая детекция уже даёт верный диапазон.
+      // Включайте, когда нужно делить плотные слипшиеся кучи.
+      // Самокалибровка радиуса (план §3): estRadius = медианная «высота хребта»
+      // dist в пиках (локальные максимумы distance transform) — это честная
+      // половина диаметра камня, а не медиана радиуса случайных кандидатов
+      // (туда попадает «пол» minRadius и шум). Клэмп [2.2, 0.06·min(W,H)].
       candidates.sort((a, b) => b.r - a.r);
       const kept = [];
       if (typeof opts.minSpacing === 'number' && opts.minSpacing > 0) {
-        const radii = candidates.map(c => c.r).sort((a, b) => a - b);
-        const estRadius = radii.length ? radii[Math.floor(radii.length / 2)] : minDist;
-        const spacingPx = opts.minSpacing * estRadius;
+        const spacingK = opts.minSpacing;
+        const estRadius = this._estRadius(candidates, Math.min(procW, procH));
+        const spacingPx = spacingK * estRadius;
+        this._lastEstRadius = estRadius;
+        this._lastSpacingPx = spacingPx;
         for (const c of candidates) {
           let dup = false;
-          for (const k of kept) {
-            const dx = c.x - k.x, dy = c.y - k.y;
+          for (let j = 0; j < kept.length; j++) {
+            const o = kept[j];
+            const dx = c.x - o.x, dy = c.y - o.y;
             if (dx * dx + dy * dy < spacingPx * spacingPx) { dup = true; break; }
           }
           if (!dup) kept.push(c);
@@ -309,10 +465,36 @@ const Detector = {
       const del = (m) => { try { if (m) m.delete(); } catch (e) {} };
       del(peaks); del(kDist); del(dil); del(dist); del(mask); del(kOpen); del(opened);
       del(bin); del(blur); del(de8); del(mag); del(m1); del(dL); del(da); del(db);
+      // опт-ины: локальный фон
+      del(mL); del(mC); del(mLoc); del(lbM1); del(lbMag);
+      del(wL); del(wA); del(wB); del(cL); del(cA); del(cB);
+      del(bgL); del(bga); del(bgb);
+      try { if (bgPlanes) bgPlanes.delete(); } catch (e) {}
+      del(bgBlur);
+      // опт-ины: контуры дырок
+      try { if (contours) contours.delete(); } catch (e) {}
+      del(hierarchy);
       try { if (hsvPlanes) hsvPlanes.delete(); } catch (e) {}
       del(hsv); del(chanb); del(chana); del(chanL); del(planes);
       del(lab); del(rgb); del(buf); del(srcMat);
     }
+  },
+
+  /**
+   * Самокалибровка радиуса камня (план §3): медианная высота хребта distance
+   * transform в локальных максимумах. Клэмп [2.2, 0.06·min(W,H)] — снизу
+   * чтобы 1–2-пиксельные пики не схлопывали NMS, сверху чтобы «стена»/стол
+   * не растягивала шаг на пол-кадра.
+   * @param {{r:number}[]} candidates — пики (уже отфильтрованные по min/max радиусу)
+   * @param {number} normDim — min(procW, procH)
+   * @returns {number} радиус в пикселях рабочего изображения
+   */
+  _estRadius(candidates, normDim) {
+    const radii = candidates.map(c => c.r).sort((a, b) => a - b);
+    const med = radii.length ? radii[Math.floor(radii.length / 2)] : 0;
+    const lo = this.EST_RADIUS_MIN;
+    const hi = Math.max(lo, normDim * this.EST_RADIUS_MAX_FRAC);
+    return Math.min(hi, Math.max(lo, med || lo));
   },
 
   /**

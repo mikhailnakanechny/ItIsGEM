@@ -13,6 +13,86 @@ const Camera = {
   hasPhoto: false,
   _capturing: false,
 
+  // Принял ли трек непрерывный автофокус (для отладки/чтения состояния)
+  _capFocus: null,
+  // Последние ограничения, отправленные в track.applyConstraints (отладка)
+  _lastConstraints: null,
+  // Таймаут ожидания applyConstraints, мс: зависший промис не должен
+  // задерживать снимок (Safari умеет «молчать» на некоторых ограничениях)
+  _CONSTRAINTS_TIMEOUT: 1500,
+
+  /**
+   * Безопасно применить ограничения к видеотреку (фокус/экспозиция).
+   * Мобильные Safari/Chrome по-разному поддерживают advanced-синтаксис и
+   * могут отклонять промис (OverconstrainedError/NotSupportedError) —
+   * поэтому всегда try/catch и НИКОГДА не бросаем наружу: отсутствие
+   * поддержки не должно ломать съёмку.
+   * @param {Array|object} advanced — массив словарей для { advanced: [...] }
+   * @returns {Promise<boolean>} true — трек принял ограничения
+   */
+  async _applyConstraints(advanced) {
+    try {
+      if (!this.stream || !this.stream.getVideoTracks) return false;
+      const tracks = this.stream.getVideoTracks();
+      if (!tracks || tracks.length === 0) return false;
+      const track = tracks[0];
+      if (!track || typeof track.applyConstraints !== 'function') return false;
+      const c = Array.isArray(advanced) ? { advanced } : advanced;
+      const p = track.applyConstraints(c);
+      // Промис может отсутствовать (старые браузеры) — тогда считаем «принято».
+      // Гонка с таймаутом: если трек завис, не ждём его дольше _CONSTRAINTS_TIMEOUT.
+      if (p && typeof p.then === 'function') {
+        await Promise.race([
+          p,
+          new Promise((res) => setTimeout(res, this._CONSTRAINTS_TIMEOUT || 1500)),
+        ]);
+      }
+      this._lastConstraints = c;
+      return true;
+    } catch (err) {
+      return false;
+    }
+  },
+
+  /**
+   * Настроить камеру под съёмку камней: непрерывный автофокус (камни на
+   * столе, близкое расстояние). Вызывается после старта камеры и перед
+   * снимком (часть Android/Safari теряет ограничения после паузы трека).
+   * Экспозицию НЕ блокируем: авто-экспозиция важнее при разном свете,
+   * а exposureMode поддерживается не везде.
+   */
+  async _tuneForCapture() {
+    this._capFocus = await this._applyConstraints([{ focusMode: 'continuous' }]);
+    if (!this._capFocus) {
+      // Фолбэк: continuous + точка фокуса в центре кадра (iOS Safari)
+      await this._applyConstraints([
+        { focusMode: 'continuous' },
+        { pointsOfInterest: [{ x: 0.5, y: 0.5 }] },
+      ]);
+    }
+  },
+
+  /**
+   * Точечный фокус по тапу на превью (доля кадра 0..1). Использует
+   * pointsOfInterest + single-shot или continuous — что примет трек.
+   * Не критично: при отказе просто ничего не меняем.
+   */
+  async _tapFocus(fx, fy) {
+    const x = Math.max(0, Math.min(1, Number(fx) || 0.5));
+    const y = Math.max(0, Math.min(1, Number(fy) || 0.5));
+    const ok = await this._applyConstraints([
+      { pointsOfInterest: [{ x, y }] },
+      { focusMode: 'single-shot' },
+    ]);
+    if (!ok) {
+      await this._applyConstraints([
+        { focusMode: 'continuous' },
+        { pointsOfInterest: [{ x, y }] },
+      ]);
+    }
+    return ok;
+  },
+
   init() {
     this.video = document.getElementById('camera-feed');
     this.$container = document.getElementById('camera-container');
@@ -50,6 +130,8 @@ const Camera = {
       this.video.style.display = 'block';
       this.$photoPreview.classList.add('hidden');
       this._cameraReady = true;
+      // Фокус/экспозиция: после старта (и перед снимком — см. capture)
+      await this._tuneForCapture();
     } catch (err) {
       console.error('Камера недоступна:', err);
       this._cameraReady = false;
@@ -77,6 +159,11 @@ const Camera = {
     this._capturing = true;
 
     try {
+      // Перед снимком повторяем настройку фокуса: на части Android/Safari
+      // ограничения трека теряются после паузы/переключения вкладки.
+      // Ошибки внутри _tuneForCapture не всплывают (try/catch внутри).
+      await this._tuneForCapture();
+
       const canvas = document.createElement('canvas');
       canvas.width = this.video.videoWidth;
       canvas.height = this.video.videoHeight;

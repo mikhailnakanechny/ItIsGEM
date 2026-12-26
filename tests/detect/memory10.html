@@ -1,0 +1,25 @@
+<!DOCTYPE html><html><body><pre id="out">...</pre>
+<script src="../../js/detector.js"></script>
+<script>
+(async function () {
+  const out = document.getElementById('out');
+  let pass = 0, fail = 0;
+  function eq(n, g, e) { const ok = JSON.stringify(g) === JSON.stringify(e); ok ? pass++ : fail++; out.textContent += (ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' got ' + JSON.stringify(g) + ' exp ' + JSON.stringify(e)) + '\n'; }
+  try {
+    await Detector.init();
+    const img = new Image(); img.src = '../telegram-cloud-photo-size-2-5296576196990675114-y.jpg';
+    await new Promise((r, j) => { img.onload = r; img.onerror = j; });
+    const W = img.naturalWidth, H = img.naturalHeight;
+    const before = cv.HEAPU8.length;
+    const counts = [];
+    for (let i = 0; i < 10; i++) counts.push(Detector.detect(img, W, H).length);
+    const after = cv.HEAPU8.length;
+    eq('10 runs: heap unchanged', after <= before, true);
+    eq('10 runs: deterministic counts', counts.every(c => c === counts[0]), true);
+    eq('10 runs: count in 600..630', counts[0] >= 600 && counts[0] <= 630, true);
+    out.textContent += 'heap before=' + before + ' after=' + after + ' count=' + counts[0] + '\n';
+  } catch (e) { fail++; out.textContent += 'ERR ' + (e && e.stack || e) + '\n'; }
+  out.textContent += 'RESULT: pass=' + pass + ' fail=' + fail;
+  out.setAttribute('data-res', out.textContent);
+})();
+</script></body></html>

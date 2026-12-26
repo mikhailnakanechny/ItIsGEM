@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Detector plan test (local bg / holes / NMS / ruler)</title>
+<style>body{margin:0;font-family:monospace;background:#fff} #out{white-space:pre-wrap;padding:8px;font-size:14px}</style>
+</head>
+<body>
+<pre id="out">running...</pre>
+<script src="../../js/detector.js"></script>
+<script>
+/* Тест улучшений плана:
+   §2 нормализация локального фона (opt-in localBg), заполнение дырок (opt-in fillHoles),
+      фильтр по площади вместо open (opt-in areaFilter)
+   §3 самокалибровка радиуса + NMS (opt-in minSpacing)
+   §1 усиление исключения линейки (rulerRect)
+   Дефолтный путь ОБЯЗАН оставаться неизменным (базовые счётчики на 4 фото). */
+(async function () {
+  const out = document.getElementById('out');
+  const lines = [];
+  let pass = 0, fail = 0;
+  function log(s) { lines.push(s); out.textContent = lines.join('\n'); }
+  function eq(name, got, exp) {
+    const ok = JSON.stringify(got) === JSON.stringify(exp);
+    if (ok) pass++; else fail++;
+    log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ': got ' + JSON.stringify(got) + ' expected ' + JSON.stringify(exp)));
+  }
+  function info(name, val) { log('INFO ' + name + ' = ' + JSON.stringify(val)); }
+  const PHOTOS = [
+    ['sample', '../telegram-cloud-photo-size-2-5296576196990675114-y.jpg'],
+    ['real2', '../real-test-2.jpg'],
+    ['third', '../telegram-cloud-photo-size-2-5294289715316074444-y.jpg'],
+    ['ruler', '../photo_2026-12-26 19.06.48.jpeg'],
+  ];
+  async function load(src) {
+    const img = new Image();
+    img.src = src;
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
+    return img;
+  }
+  const count = (marks) => marks.length;
+  try {
+    await Detector.init();
+    log('cv ready: ' + Detector.ready);
+
+    // --- 1. Базовые счётчики (дефолт, без opts) ---
+    const imgs = {};
+    const base = {};
+    for (const [name, src] of PHOTOS) {
+      const img = await load(src);
+      imgs[name] = img;
+      const t0 = performance.now();
+      const m = Detector.detect(img, img.naturalWidth, img.naturalHeight);
+      base[name] = m.length;
+      info('base ' + name, { count: m.length, ms: Math.round(performance.now() - t0) });
+    }
+    eq('baseline sample === 610', base.sample, 610);
+    eq('baseline real2 === 94', base.real2, 94);
+    eq('baseline third === 103', base.third, 103);
+    eq('baseline ruler === 160', base.ruler, 160);
+
+    // --- 2. Opt-in режимы: считаем на всех 4 фото ---
+    const MODES = {
+      localBg: { localBg: true },
+      fillHoles: { fillHoles: true },
+      areaFilter: { areaFilter: true },
+      localBg_fillHoles: { localBg: true, fillHoles: true },
+      localBg_areaFilter: { localBg: true, areaFilter: true },
+    };
+    const res = {};
+    for (const [mode, opts] of Object.entries(MODES)) {
+      res[mode] = {};
+      for (const [name] of PHOTOS) {
+        const img = imgs[name];
+        const t0 = performance.now();
+        const m = Detector.detect(img, img.naturalWidth, img.naturalHeight, opts);
+        res[mode][name] = m.length;
+        info(mode + ' ' + name, { count: m.length, ms: Math.round(performance.now() - t0) });
+      }
+    }
+    info('counts', res);
+
+    // localBg: опт-ин; на фото-примере ~305 вместо 610 (локальный фон смягчает
+    // разницу камень/стол), на фото с линейкой 371 — поэтому по умолчанию ВЫКЛ.
+    // Проверяем, что режим вообще работает и детектит камни.
+    for (const name of Object.keys(res.localBg)) {
+      eq('localBg ' + name + ' finds stones (>0)', res.localBg[name] > 0, true);
+    }
+    eq('localBg sample differs from baseline', res.localBg.sample !== base.sample, true);
+    eq('localBg sample ~305', res.localBg.sample >= 200 && res.localBg.sample <= 420, true);
+    // fillHoles: опт-ин; дырок не больше (заливка дырок только добавляет пиксели)
+    eq('fillHoles sample ~605', res.fillHoles.sample >= 540 && res.fillHoles.sample <= 610, true);
+    // areaFilter: опт-ин; компонент становится больше (open убран)
+    eq('areaFilter sample >= baseline (open removed)', res.areaFilter.sample >= base.sample, true);
+    eq('areaFilter sample <= baseline*1.1', res.areaFilter.sample <= base.sample * 1.1, true);
+
+    // --- 3. minSpacing (NMS): уменьшает дубликаты ---
+    const sample = imgs.sample;
+    const nms = {};
+    for (const sp of [0.3, 0.6, 1.35]) {
+      const t0 = performance.now();
+      const m = Detector.detect(sample, sample.naturalWidth, sample.naturalHeight, { minSpacing: sp });
+      nms[sp] = m.length;
+      info('minSpacing ' + sp + ' sample', { count: m.length, ms: Math.round(performance.now() - t0) });
+    }
+    eq('minSpacing 0.3 < baseline', nms[0.3] < base.sample, true);
+    eq('minSpacing 1.35 < minSpacing 0.3', nms[1.35] < nms[0.3], true);
+    eq('minSpacing 1.35 > 0', nms[1.35] > 0, true);
+    // Проверка что ни один из оставшихся пиков не ближе spacing к другому
+    const estR = (() => {
+      const m = Detector.detect(sample, sample.naturalWidth, sample.naturalHeight, { minSpacing: 1.35 });
+      const W = Math.min(1, Detector.MAX_SIDE / Math.max(sample.naturalWidth, sample.naturalHeight));
+      const procW = Math.round(sample.naturalWidth * W), procH = Math.round(sample.naturalHeight * W);
+      return m.map(x => x.fr * Math.min(procW, procH));
+    })();
+    info('nms1.35 radii', { n: estR.length, min: Math.min(...estR), max: Math.max(...estR) });
+
+    // --- 4. rulerRect + опция stonePx: линейка не должна давать камни ---
+    const rulerImg = imgs.ruler;
+    const cut = Detector.detect(rulerImg, rulerImg.naturalWidth, rulerImg.naturalHeight, {
+      rulerRect: { x0: 0, y0: 0, x1: rulerImg.naturalWidth, y1: Math.round(rulerImg.naturalHeight * 0.25) }
+    });
+    eq('rulerRect top band reduces ruler photo', cut.length < base.ruler, true);
+    eq('rulerRect marks outside band', cut.every(m => m.fy > 0.25), true);
+    // некорректный rulerRect не роняет детекцию
+    const badRect = Detector.detect(rulerImg, rulerImg.naturalWidth, rulerImg.naturalHeight, {
+      rulerRect: { x0: 5000, y0: 5000, x1: 6000, y1: 6000 }
+    });
+    eq('out-of-range rulerRect is a no-op', badRect.length, base.ruler);
+    const invRect = Detector.detect(rulerImg, rulerImg.naturalWidth, rulerImg.naturalHeight, {
+      rulerRect: { x0: 100, y0: 100, x1: 50, y1: 50 }
+    });
+    eq('inverted rulerRect is a no-op', invRect.length, base.ruler);
+
+    // --- 5. Память: 5 прогонов каждого режима, heap не растёт ---
+    // wasm-куча растёт страницами и НЕ сжимается: после смены режима она
+    // может один раз расшириться (warm-up), даже если утечки нет.
+    // Поэтому каждому режиму даём один прогревочный прогон, затем меряем
+    // 5 прогонов подряд — стабильность важнее абсолютного размера.
+    for (const [label, opts] of [['default', undefined], ['localBg', { localBg: true }], ['fillHoles', { fillHoles: true }],
+      ['areaFilter', { areaFilter: true }], ['localBg+fillHoles', { localBg: true, fillHoles: true }],
+      ['nms', { minSpacing: 1.35 }]]) {
+      Detector.detect(sample, sample.naturalWidth, sample.naturalHeight, opts); // warm-up
+      const before = cv.HEAPU8.length;
+      for (let i = 0; i < 5; i++) Detector.detect(sample, sample.naturalWidth, sample.naturalHeight, opts);
+      const after = cv.HEAPU8.length;
+      eq('heap flat over 5 runs (' + label + ')', after <= before, true);
+      if (after !== before) info('heap ' + label, { before, after });
+    }
+
+    log('RESULT: pass=' + pass + ' fail=' + fail + ' base=' + JSON.stringify(base) + ' modes=' + JSON.stringify(res) + ' nms=' + JSON.stringify(nms));
+  } catch (e) {
+    log('ERR ' + (e && e.stack ? e.stack : e));
+  }
+})();
+</script>
+</body>
+</html>

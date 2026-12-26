@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Camera plan: ROI, tiles, focus</title>
+<style>body{margin:0;font-family:monospace;background:#fff} #out{white-space:pre-wrap;padding:8px;font-size:13px}</style>
+</head><body>
+<pre id="out">running...</pre>
+
+<script>
+/*
+ * camera-plan.html — план §4: ROI-кроп + пересчёт координат, тайловая
+ * детекция (слияние с глобальным NMS), безопасный applyConstraints.
+ * Содержит unit-проверки (синтетика, без OpenCV) и интеграционные
+ * проверки на фото-примере (OpenCV).
+ *
+ * DOM берём из index.html (как main-flow.html), чтобы App.init()
+ * и все кнопки были настоящими.
+ */
+(async function () {
+  const out = document.getElementById('out');
+  const LINES = [];
+  function L(s) { LINES.push(s); out.textContent = LINES.join('\n'); out.setAttribute('data-res', LINES.join(' | ')); }
+  let pass = 0, fail = 0;
+  function eq(name, got, exp) {
+    const ok = JSON.stringify(got) === JSON.stringify(exp);
+    if (ok) pass++; else fail++;
+    L((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ': got ' + JSON.stringify(got) + ' expected ' + JSON.stringify(exp)));
+  }
+  function near(name, got, exp, eps) {
+    const ok = Math.abs(got - exp) <= (eps || 1e-6);
+    if (ok) pass++; else fail++;
+    L((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ': got ' + got + ' expected ' + exp));
+  }
+
+  try {
+    // 1. DOM из index.html (без script-тегов) + поддельная камера
+    //    CSS подключаем, чтобы layout (высота канваса) был как в приложении:
+    //    без него #camera-container растягивается на километры и тапы
+    //    пересчитываются неверно (нашлось при отладке карты ROI).
+    document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="../../css/style.css">');
+    // Дождаться применения стилей (иначе getBoundingClientRect меряет
+    // нестилизованный layout: canvas 1000×77044 — проверено при отладке)
+    {
+      const links = [...document.querySelectorAll('link[rel="stylesheet"]')];
+      await Promise.all(links.map(l => (l.sheet || l.media === 'print') ? Promise.resolve() : new Promise(res => {
+        l.addEventListener('load', res, { once: true });
+        l.addEventListener('error', res, { once: true });
+      })));
+    }
+    const html = await (await fetch('../../index.html')).text();
+    const body = html.match(/<body>([\s\S]*)<\/body>/)[1].replace(/<script[\s\S]*?<\/script>/g, '');
+    document.body.insertAdjacentHTML('beforeend', body);
+    navigator.mediaDevices = { getUserMedia: async () => ({ getTracks: () => [], getVideoTracks: () => [] }) };
+    // В тестовой странице <pre id="out"> соседствует с #app-main: flex-высота
+    // контейнера камеры схлопывается в 0. Задаём явный размер, как у flow.html
+    // (реальный экран телефона), — иначе тапы по канвасу пересчитываются неверно.
+    const cc = document.getElementById('camera-container');
+    cc.style.width = '420px'; cc.style.height = '320px';
+    const am = document.getElementById('app-main');
+    if (am) { am.style.height = '320px'; am.style.flex = '0 0 auto'; }
+    document.body.style.height = 'auto';
+    document.body.style.overflow = 'auto';
+
+    // 2. Скрипты в том же порядке, что в index.html
+    for (const s of ['../../js/storage.js', '../../js/toast.js', '../../js/counter.js',
+                     '../../js/detector.js', '../../js/camera.js', '../../js/canvas.js',
+                     '../../js/ruler.js', '../../js/app.js']) {
+      await new Promise((res, rej) => { const el = document.createElement('script'); el.src = s; el.onload = res; el.onerror = rej; document.head.appendChild(el); });
+    }
+    document.dispatchEvent(new Event('DOMContentLoaded'));
+    await new Promise(r => setTimeout(r, 300));
+
+    /* ============================================================
+       1. ROI: roiToPx — целые пиксели фото, внутри границ
+       ============================================================ */
+    const px = App.roiToPx({ fx0: 0.25, fy0: 0.5, fx1: 0.75, fy1: 1 }, 1280, 960);
+    eq('roiToPx: x0/y0', [px.x0, px.y0], [320, 480]);
+    eq('roiToPx: x1/y1', [px.x1, px.y1], [960, 960]);
+    eq('roiToPx: w/h', [px.w, px.h], [640, 480]);
+    eq('roiToPx(null) → null', App.roiToPx(null, 1280, 960), null);
+    // клиппинг: доли чуть за пределами не выходят за фото
+    const pc = App.roiToPx({ fx0: -0.1, fy0: -0.1, fx1: 1.2, fy1: 1.3 }, 1280, 960);
+    eq('roiToPx clips to photo', [pc.x0, pc.y0, pc.x1, pc.y1], [0, 0, 1280, 960]);
+
+    /* ============================================================
+       2. ROI: пересчёт координат кропа обратно в полное фото
+       ============================================================ */
+    // Кроп 640×480 в начале (320,480) полного фото 1280×960.
+    // Метка в центре кропа (0.5,0.5) → центр кропа в полном фото:
+    // X = 320 + 0.5*640 = 640 → fx = 0.5; Y = 480 + 0.5*480 = 720 → fy=0.75
+    const rm = App.remapRoiMarks(
+      [{ fx: 0.5, fy: 0.5, fr: 0.05, type: 'color' }],
+      { x0: 320, y0: 480, w: 640, h: 480 }, 1280, 960
+    );
+    near('remap center fx', rm[0].fx, 0.5, 1e-9);
+    near('remap center fy', rm[0].fy, 0.75, 1e-9);
+    // fr: 0.05 * min(640,480) / min(1280,960) = 0.05*480/960 = 0.025
+    near('remap fr scales by min-side ratio', rm[0].fr, 0.025, 1e-9);
+    eq('remap keeps type', rm[0].type, 'color');
+    // угловая метка кропа (0,0) → угол кропа в фото
+    const rm0 = App.remapRoiMarks([{ fx: 0, fy: 0, fr: 0.01, type: 'clear' }], { x0: 320, y0: 480, w: 640, h: 480 }, 1280, 960);
+    near('remap corner fx', rm0[0].fx, 320 / 1280, 1e-9);
+    near('remap corner fy', rm0[0].fy, 480 / 960, 1e-9);
+    // все пересчитанные метки остаются внутри доли фото и в пределах ROI
+    const many = [{ fx: 0.1, fy: 0.1, fr: 0.01, type: 'clear' }, { fx: 0.9, fy: 0.9, fr: 0.01, type: 'color' }];
+    const manyR = App.remapRoiMarks(many, { x0: 320, y0: 480, w: 640, h: 480 }, 1280, 960);
+    eq('remapped inside ROI fx range', manyR.every(m => m.fx >= 0.25 - 1e-9 && m.fx <= 0.75 + 1e-9), true);
+    eq('remapped inside ROI fy range', manyR.every(m => m.fy >= 0.5 - 1e-9 && m.fy <= 1 + 1e-9), true);
+    // null ROI → метки без изменений (исходный путь)
+    const same = App.remapRoiMarks(many, null, 1280, 960);
+    eq('remap null px → marks same', same, many);
+
+    /* ============================================================
+       3. Тайлы: глобальное слияние (unit, синтетика)
+       ============================================================ */
+    // Один и тот же камень из двух перекрывающихся тайлов: координаты
+    // почти совпадают (расхождение 2px на фото 1280) → одна метка.
+    const dup = [
+      { fx: 0.4000, fy: 0.5000, fr: 0.02, type: 'clear', _edgeDist: -0.05 }, // ближе к центру
+      { fx: 0.4016, fy: 0.5000, fr: 0.02, type: 'clear', _edgeDist: -0.001 }, // край
+    ];
+    const m1 = App.mergeTiledMarks(dup);
+    eq('merge: overlapping duplicates → 1', m1.length, 1);
+    near('merge keeps the more central mark fx', m1[0].fx, 0.4000, 1e-9);
+    // Разные камни рядом (дистанция больше радиуса дубля) → оба остаются
+    const apart = [
+      { fx: 0.3, fy: 0.3, fr: 0.01, type: 'clear', _edgeDist: -0.1 },
+      { fx: 0.33, fy: 0.3, fr: 0.01, type: 'clear', _edgeDist: -0.1 },
+    ];
+    eq('merge: distinct marks kept', App.mergeTiledMarks(apart).length, 2);
+    // Детерминированность: порядок входа не влияет на результат
+    const m1b = App.mergeTiledMarks(dup.slice().reverse());
+    eq('merge deterministic regardless of order', m1b.length, 1);
+    near('merge deterministic same mark fx', m1b[0].fx, 0.4000, 1e-9);
+    // Пустой вход
+    eq('merge: empty → []', App.mergeTiledMarks([]), []);
+    // Дедуп по умолчанию = 1.0×min(fr) (подобрано по замерам: дубли между
+    // тайлами лежат до ~1r): 0.8×fr — дубль → 1 метка
+    const close = [
+      { fx: 0.5, fy: 0.5, fr: 0.02, type: 'clear', _edgeDist: 0 },
+      { fx: 0.5 + 0.8 * 0.02, fy: 0.5, fr: 0.02, type: 'clear', _edgeDist: 0 },
+    ];
+    eq('merge default radius: 0.8fr apart → 1 (dupe)', App.mergeTiledMarks(close).length, 1);
+    // 1.2×fr друг от друга — уже разные камни → 2
+    const far = [
+      { fx: 0.5, fy: 0.5, fr: 0.02, type: 'clear', _edgeDist: 0 },
+      { fx: 0.5 + 1.2 * 0.02, fy: 0.5, fr: 0.02, type: 'clear', _edgeDist: 0 },
+    ];
+    eq('merge default radius: 1.2fr apart → kept both', App.mergeTiledMarks(far).length, 2);
+    // Явный k: k=0.5 — 0.8fr уже не дубль (настраиваемость порога)
+    eq('merge k=0.5: 0.8fr apart → kept both', App.mergeTiledMarks(close, 0.5).length, 2);
+    eq('merge k=0.5: 0.3fr apart → 1', App.mergeTiledMarks([
+      { fx: 0.5, fy: 0.5, fr: 0.02, type: 'clear', _edgeDist: 0 },
+      { fx: 0.5 + 0.3 * 0.02, fy: 0.5, fr: 0.02, type: 'clear', _edgeDist: 0 },
+    ], 0.5).length, 1);
+    // Служебные поля не протекают в результат
+    eq('merge strips internal _edgeDist', Object.keys(m1[0]).sort(), ['fr', 'fx', 'fy', 'type']);
+
+    /* ============================================================
+       4. applyConstraints: безопасная обёртка (stub трека)
+       ============================================================ */
+    // 4a. Трек ПОДДЕРЖИВАЕТ applyConstraints → вызов проходит, advanced-формат
+    const calls = [];
+    Camera.stream = {
+      getVideoTracks: () => [{
+        applyConstraints: (c) => { calls.push(c); return Promise.resolve(); },
+      }],
+    };
+    const ok1 = await Camera._applyConstraints([{ focusMode: 'continuous' }]);
+    eq('applyConstraints supported → true', ok1, true);
+    eq('advanced form passed to track', calls.length === 1 && Array.isArray(calls[0].advanced), true);
+    eq('focusMode continuous sent', calls[0].advanced[0].focusMode, 'continuous');
+
+    // 4b. Трек ОТКЛОНЯЕТ (Safari/Chrome mobile, OverconstrainedError) → false, без throw
+    Camera.stream = {
+      getVideoTracks: () => [{
+        applyConstraints: () => Promise.reject(Object.assign(new Error('nope'), { name: 'OverconstrainedError' })),
+      }],
+    };
+    let threw = false, ok2 = null;
+    try { ok2 = await Camera._applyConstraints([{ focusMode: 'continuous' }]); } catch (e) { threw = true; }
+    eq('applyConstraints rejected → false, no throw', [threw, ok2], [false, false]);
+
+    // 4c. Трек без applyConstraints (старый браузер) → false, без throw
+    Camera.stream = { getVideoTracks: () => [{ }] };
+    threw = false; let ok3 = null;
+    try { ok3 = await Camera._applyConstraints([{ focusMode: 'continuous' }]); } catch (e) { threw = true; }
+    eq('applyConstraints missing → false, no throw', [threw, ok3], [false, false]);
+
+    // 4d. Нет потока → false, без throw
+    Camera.stream = null;
+    threw = false; let ok4 = null;
+    try { ok4 = await Camera._applyConstraints([{ focusMode: 'continuous' }]); } catch (e) { threw = true; }
+    eq('no stream → false, no throw', [threw, ok4], [false, false]);
+
+    // 4e. _tuneForCapture не бросает при отказе трека (вызов перед снимком)
+    Camera.stream = { getVideoTracks: () => [{ applyConstraints: () => Promise.reject(new Error('x')) }] };
+    threw = false;
+    try { await Camera._tuneForCapture(); } catch (e) { threw = true; }
+    eq('_tuneForCapture never throws', threw, false);
+
+    // 4f. _tapFocus: точки интереса нормализованы в 0..1, не бросает
+    const tapCalls = [];
+    Camera.stream = {
+      getVideoTracks: () => [{
+        applyConstraints: (c) => { tapCalls.push(c); return Promise.resolve(); },
+      }],
+    };
+    const okTap = await Camera._tapFocus(1.7, -0.3);
+    eq('_tapFocus accepted', okTap, true);
+    eq('_tapFocus clamps point into 0..1', JSON.stringify(tapCalls[0]).includes('"x":1') && JSON.stringify(tapCalls[0]).includes('"y":0'), true);
+    Camera.stream = null;
+
+    /* ============================================================
+       5. Режим ROI на канвасе: 2 тапа задают рамку (доли фото)
+       ============================================================ */
+    const img = document.getElementById('photo-img');
+    img.src = '../telegram-cloud-photo-size-2-5296576196990675114-y.jpg';
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
+    Camera.hasPhoto = true;
+    Canvas.onPhotoReady(img, img.naturalWidth, img.naturalHeight); // чистое фото, без ROI
+
+    // Начинаем рисовать рамку (как кнопка «✂️ Область»)
+    App.toggleRoiMode();
+    eq('roi mode on', Canvas.roiMode, true);
+    eq('roi mode button text', document.getElementById('btn-roi').textContent.trim(), '✂️ Рамка…');
+
+    // helper: экранные координаты → фото-пиксели → clientX/clientY на канвасе.
+    // rect берём СВЕЖИЙ на каждый тап: после первого тапа меняется текст
+    // кнопки «✂️ Область» и всплывает toast — высота тулбара меняется,
+    // канвас переезжает (проверено: rect.top 610 → 685). В приложении
+    // _handleTap тоже читает getBoundingClientRect() в момент события.
+    const toClient = (fx, fy) => {
+      const rect = Canvas.canvas.getBoundingClientRect();
+      const s = Canvas._toScreen(fx * Canvas.photoW, fy * Canvas.photoH);
+      return { x: rect.left + s.x, y: rect.top + s.y };
+    };
+    const tap = (fx, fy) => {
+      const p = toClient(fx, fy);
+      const d = new PointerEvent('pointerdown', { clientX: p.x, clientY: p.y, pointerId: 7, bubbles: true });
+      const u = new PointerEvent('pointerup', { clientX: p.x, clientY: p.y, pointerId: 7, bubbles: true });
+      Canvas.canvas.dispatchEvent(d); Canvas.canvas.dispatchEvent(u);
+    };
+    tap(0.25, 0.25);
+    eq('first tap waits for second corner', Canvas._roiFirst != null, true);
+    eq('no ROI yet after 1 tap', Canvas.roi, null);
+    tap(0.75, 0.75);
+    eq('ROI set after 2 taps', !!Canvas.roi, true);
+    near('ROI fx0', Canvas.roi.fx0, 0.25, 0.02);
+    near('ROI fy0', Canvas.roi.fy0, 0.25, 0.02);
+    near('ROI fx1', Canvas.roi.fx1, 0.75, 0.02);
+    near('ROI fy1', Canvas.roi.fy1, 0.75, 0.02);
+    eq('roi mode auto-off after box', Canvas.roiMode, false);
+    eq('app.roi picked up via roi:changed', !!App.roi, true);
+    eq('btn-roi shows set state', document.getElementById('btn-roi').textContent.trim(), '✂️ Область ✓');
+    eq('btn-roi-clear visible when ROI set', document.getElementById('btn-roi-clear').classList.contains('hidden'), false);
+    // Тап в режиме меток (ROI не активен) по-прежнему добавляет метку
+    Counter.reset();
+    tap(0.5, 0.5);
+    eq('tap after ROI adds a mark (ROI mode off)', Counter.getCounts().total, 1);
+    Counter.reset();
+
+    // Очистка ROI
+    App.clearRoi();
+    eq('clearRoi → app.roi null', App.roi, null);
+    eq('clearRoi → Canvas.roi null', Canvas.roi, null);
+    eq('clearRoi hides ✕', document.getElementById('btn-roi-clear').classList.contains('hidden'), true);
+    eq('clearRoi restores button label', document.getElementById('btn-roi').textContent.trim(), '✂️ Область');
+
+    /* ============================================================
+       6. Тайлы: кнопка / флаг / сброс при новом фото
+       ============================================================ */
+    eq('tiled off by default', App.tiled, false);
+    eq('btn-tiles default text', document.getElementById('btn-tiles').textContent.trim(), '🔍 Тайлы');
+    App.toggleTiles();
+    eq('toggleTiles → on', App.tiled, true);
+    eq('btn-tiles on text', document.getElementById('btn-tiles').textContent.trim(), '🔍 Тайлы вкл');
+    eq('btn-tiles has tiles-on class', document.getElementById('btn-tiles').classList.contains('tiles-on'), true);
+    App.toggleTiles();
+    eq('toggleTiles → off', App.tiled, false);
+
+    /* ============================================================
+       7. Интеграция с детектором (OpenCV)
+       ============================================================ */
+    await Detector.init();
+    const W = img.naturalWidth, H = img.naturalHeight, MIN = Math.min(W, H);
+
+    // 7a. Базовая детекция без ROI/тайлов — ровно 610 (базовый счётчик)
+    const base = App.detectAll(img, W, H, { sizeDiv: 100 }, null, false);
+    eq('baseline full-photo count = 610', base.marks.length, 610);
+    eq('baseline tiles = 1', base.tiles, 1);
+
+    // 7b. ROI 20%..80% по обеим осям: детекция по полному кадру + фильтр
+    //     меток внутри рамки. Число = числу базовых меток, попавших в рамку
+    //     (никакого «пересчёта фона» по вырезке — кроп-вариант врал: 559
+    //     вместо 174; см. комментарий в detectAll).
+    const roi = { fx0: 0.2, fy0: 0.2, fx1: 0.8, fy1: 0.8 };
+    const roiRes = App.detectAll(img, W, H, { sizeDiv: 100 }, roi, false);
+    const expectedInBox = base.marks.filter(m =>
+      m.fx >= 0.2 - 1e-9 && m.fx <= 0.8 + 1e-9 && m.fy >= 0.2 - 1e-9 && m.fy <= 0.8 + 1e-9).length;
+    L('INFO roi marks=' + roiRes.marks.length + ' (full ' + base.marks.length + ', base-in-box ' + expectedInBox + ')');
+    eq('ROI marks all inside box (fx)', roiRes.marks.every(m => m.fx >= 0.2 - 1e-6 && m.fx <= 0.8 + 1e-6), true);
+    eq('ROI marks all inside box (fy)', roiRes.marks.every(m => m.fy >= 0.2 - 1e-6 && m.fy <= 0.8 + 1e-6), true);
+    eq('ROI count == baseline marks inside box', roiRes.marks.length, expectedInBox);
+    eq('ROI count less than full', roiRes.marks.length < base.marks.length, true);
+    eq('ROI still finds stones (>50)', roiRes.marks.length > 50, true);
+    // fr не меняется: метки пришли из полного кадра (доли min(W,H))
+    eq('ROI fr in (0, 0.1)', roiRes.marks.every(m => m.fr > 0 && m.fr < 0.1), true);
+    // То же через app-обёртку roiToPx (целые координаты) — не пусто
+    const rp = App.roiToPx(roi, W, H);
+    eq('ROI px valid', rp && rp.w > 0 && rp.h > 0 && rp.x1 <= W && rp.y1 <= H, true);
+
+    // 7c. Тайлы на фото-примере. Основной путь (без калибровки, sizeDiv):
+    //     тайлы 2×2 в натуральном разрешении; счёт должен быть сопоставим
+    //     с базовым (610), но не равен ему — тайлы меняют масштаб обработки.
+    const t0 = performance.now();
+    const tileRes = App.detectAll(img, W, H, { sizeDiv: 100 }, null, true);
+    const tileMs = Math.round(performance.now() - t0);
+    const t0b = performance.now();
+    const flatRes = App.detectAll(img, W, H, { sizeDiv: 100 }, null, false);
+    const flatMs = Math.round(performance.now() - t0b);
+    L('INFO tiled(sizeDiv): tiles=' + tileRes.tiles + ' marks=' + tileRes.marks.length + ' ms=' + tileMs);
+    L('INFO flat(sizeDiv): marks=' + flatRes.marks.length + ' ms=' + flatMs);
+    eq('tiled ran 4 tiles', tileRes.tiles, 4);
+    eq('tiled finds stones (>0)', tileRes.marks.length > 0, true);
+    eq('tiled marks normalized 0..1', tileRes.marks.every(m => m.fx >= 0 && m.fx <= 1 && m.fy >= 0 && m.fy <= 1), true);
+    eq('tiled fr in (0, 0.2)', tileRes.marks.every(m => m.fr > 0 && m.fr < 0.2), true);
+    // Тайлы не должны давать абсурдного счёта: в пределах 0.5×..2× базы
+    eq('tiled count plausible vs baseline', tileRes.marks.length > 300 && tileRes.marks.length < 1200, true);
+    // Детерминированность: два запуска дают одинаковое число меток и координаты
+    const tileRes2 = App.detectAll(img, W, H, { sizeDiv: 100 }, null, true);
+    eq('tiled deterministic (count)', tileRes2.marks.length, tileRes.marks.length);
+    eq('tiled deterministic (same coords)', JSON.stringify(tileRes2.marks.map(m => [m.fx, m.fy])) , JSON.stringify(tileRes.marks.map(m => [m.fx, m.fy])));
+    // Нет дублей: дистанция между любыми двумя метками больше ~0 (слияние
+    // не оставило совпадающих) — проверяем, что не осталось пар < 0.2×min fr
+    let closePairs = 0;
+    const tm = tileRes.marks;
+    for (let i = 0; i < tm.length; i++) for (let j = i + 1; j < tm.length; j++) {
+      const d = Math.hypot(tm[i].fx - tm[j].fx, tm[i].fy - tm[j].fy);
+      if (d < 0.2 * Math.min(tm[i].fr, tm[j].fr)) closePairs++;
+    }
+    eq('tiled output has no overlapping duplicates', closePairs, 0);
+    L('INFO tiled close pairs=' + closePairs);
+
+    // 7c-bis. Тайлы с калибровкой (stonePx из медианы радиусов базовой
+    //     детекции — как _runAutoDetect, когда линейка есть). stonePx
+    //     сильно строже sizeDiv (ср. 610 vs 175 на полном фото), поэтому
+    //     и тайловый счёт меньше — но > 0 и все внутри фото.
+    const frs = base.marks.map(m => m.fr).sort((a, b) => a - b);
+    const medFr = frs[Math.floor(frs.length / 2)];
+    const stonePx = medFr * MIN * 2;
+    L('INFO stonePx(median)=' + stonePx.toFixed(2) + ' medFr=' + medFr.toFixed(4));
+    const optsCal = { sizeDiv: 100, stonePx };
+    const tileCal = App.detectAll(img, W, H, optsCal, null, true);
+    L('INFO tiled(stonePx): marks=' + tileCal.marks.length + ' tiles=' + tileCal.tiles);
+    eq('tiled(stonePx): finds stones (>0)', tileCal.marks.length > 0, true);
+    eq('tiled(stonePx): normalized 0..1', tileCal.marks.every(m => m.fx >= 0 && m.fx <= 1 && m.fy >= 0 && m.fy <= 1), true);
+    eq('tiled(stonePx): fewer than plain same stonePx', tileCal.marks.length <= App.detectAll(img, W, H, optsCal, null, false).marks.length, true);
+
+    // 7d. Маленькое изображение (64×64): тайлы не падают.
+    //     Тайл 2×2 на 64px даёт 37×37 → порог 8px пропускает, детектор
+    //     на одноцветной картинке честно возвращает 0 меток.
+    const small = document.createElement('canvas'); small.width = 64; small.height = 64;
+    const sctx = small.getContext('2d');
+    sctx.fillStyle = '#000'; sctx.fillRect(0, 0, 64, 64);
+    let smallErr = null, smallRes = null;
+    try { smallRes = App.detectAll(small, 64, 64, { sizeDiv: 100, stonePx: 2 }, null, true); } catch (e) { smallErr = e; }
+    eq('tiled on tiny image no throw', smallErr, null);
+    eq('tiled on tiny image returns marks array', Array.isArray(smallRes.marks), true);
+
+    // 7e. Детекция с ROI при калибровке: те же opts (rulerRect/stonePx)
+    //     + фильтр по рамке; линейка исключается по-прежнему, метки в ROI.
+    const roiCal = App.detectAll(img, W, H, Object.assign({}, optsCal, {
+      rulerRect: { x0: 0, y0: 0, x1: W, y1: Math.round(H * 0.15) },
+    }), { fx0: 0.2, fy0: 0.3, fx1: 0.8, fy1: 0.9 }, false);
+    eq('ROI+calibrated: all marks inside box', roiCal.marks.every(m => m.fx >= 0.2 - 1e-6 && m.fx <= 0.8 + 1e-6 && m.fy >= 0.3 - 1e-6 && m.fy <= 0.9 + 1e-6), true);
+    eq('ROI+calibrated: no throw, returns array', Array.isArray(roiCal.marks), true);
+    // stonePx-калибровка (медиана 27.5 px) сильно строже sizeDiv: на всём
+    // фото 175 меток, в ROI 0.3..0.9 — единицы. Проверяем, что путь не
+    // падает и не тащит метки снаружи рамки (счёт зависит от калибровки).
+    eq('ROI+calibrated: returns array', Array.isArray(roiCal.marks), true);
+    L('INFO ROI+calibrated marks=' + roiCal.marks.length);
+
+    // 7e-bis. Тайлы + ROI: фильтр по рамке, метки только в ROI
+    const tileRoi = App.detectAll(img, W, H, { sizeDiv: 100 }, roi, true);
+    eq('tiled+ROI: all marks inside box', tileRoi.marks.every(m => m.fx >= 0.2 - 1e-6 && m.fx <= 0.8 + 1e-6 && m.fy >= 0.2 - 1e-6 && m.fy <= 0.8 + 1e-6), true);
+    eq('tiled+ROI: fewer than tiled full', tileRoi.marks.length < tileRes.marks.length, true);
+    L('INFO tiled+ROI marks=' + tileRoi.marks.length);
+
+    // 7f. «Тайлы» в _runAutoDetect — строго opt-in: без флага базовые 610;
+    //     с флагом и без калибровки тайлы работают по sizeDiv (не 610).
+    Ruler.reset();
+    eq('Ruler not calibrated after reset', Ruler.isCalibrated(), false);
+    App.tiled = true;
+    Counter.reset();
+    await App._runAutoDetect();
+    const tiledAuto = Counter.marks.length;
+    L('INFO auto tiled (no calibration) marks=' + tiledAuto);
+    eq('tiled auto works without calibration', tiledAuto === tileRes.marks.length, true);
+    App.tiled = false;
+    Counter.reset();
+    await App._runAutoDetect();
+    eq('tiled off → plain 610 again', Counter.marks.length, 610);
+
+    /* ============================================================
+       8. _runAutoDetect с ROI: метки только внутри ROI, счёт в Counter
+       ============================================================ */
+    App.tiled = false;
+    App.roi = roi;
+    Canvas.roi = roi;
+    Counter.reset();
+    // снимок с ROI: photo-img уже задан
+    await App._runAutoDetect();
+    eq('auto with ROI: marks in Counter', Counter.marks.length > 0, true);
+    eq('auto with ROI: all marks inside ROI', Counter.marks.every(m => m.fx >= 0.2 - 1e-6 && m.fx <= 0.8 + 1e-6 && m.fy >= 0.2 - 1e-6 && m.fy <= 0.8 + 1e-6), true);
+    eq('auto with ROI: same count as detectAll(roi)', Counter.marks.length, roiRes.marks.length);
+    L('INFO auto-with-ROI count=' + Counter.marks.length);
+    // без ROI — базовые 610 (после сброса ROI и кэша линейки)
+    Ruler.reset();
+    App.roi = null; Canvas.roi = null;
+    Counter.reset();
+    await App._runAutoDetect();
+    eq('auto without ROI: baseline 610', Counter.marks.length, 610);
+    // ROI + тап в _handleTap (режим меток) работает как раньше
+    Counter.reset();
+    App.roi = null; Canvas.roi = null;
+    Counter.reset();
+
+    L('RESULT: pass=' + pass + ' fail=' + fail);
+  } catch (e) {
+    fail++;
+    L('EXCEPTION: ' + (e && e.stack ? e.stack.slice(0, 800) : e));
+    L('RESULT: pass=' + pass + ' fail=' + fail);
+  }
+})();
+</script>
+</body></html>

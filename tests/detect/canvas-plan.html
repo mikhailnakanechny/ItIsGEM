@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Canvas plan §5: zoom / labels / outliers</title></head>
+<body style="margin:0">
+<pre id="out" style="margin:330px 0 0;font-size:11px">running...</pre>
+<script src="../../js/storage.js"></script>
+<script src="../../js/toast.js"></script>
+<script src="../../js/counter.js"></script>
+<script src="../../js/canvas.js"></script>
+<script src="../../js/ruler.js"></script>
+<script>
+// План §5 (UX канваса): матем. зума, клик под зумом, порог номеров,
+// кольцо выброса, переключатель showLabels, тап после зума.
+// Страница НЕ грузит OpenCV — работает под --virtual-time-budget.
+const out = document.getElementById('out');
+const LINES = [];
+function L(s){ LINES.push(s); out.textContent = LINES.join('\n'); out.setAttribute('data-res', LINES.join(' | ')); }
+let pass=0, fail=0;
+function eq(name, got, exp){
+  const ok = JSON.stringify(got) === JSON.stringify(exp);
+  if (ok) pass++; else fail++;
+  L((ok?'PASS ':'FAIL ') + name + (ok?'':': got '+JSON.stringify(got)+' expected '+JSON.stringify(exp)));
+}
+function near(name, got, exp, eps){
+  const ok = Math.abs(got - exp) <= (eps || 1e-6);
+  if (ok) pass++; else fail++;
+  L((ok?'PASS ':'FAIL ') + name + (ok?'':': got '+got+' expected '+exp));
+}
+function wait(ms){ return new Promise(r => setTimeout(r, ms)); }
+// Тап В ТОЧКЕ КАНВАСА (cx,cy — координаты внутри канваса, 0..420/0..320).
+// client-координаты фиксируем в момент КАЖДОГО события: автопрокрутка
+// страницы между тапами (headless/мобильный Chrome) сдвигает канвас, и
+// «сырые» клиентские координаты уехали бы с него.
+function tapAt(cx, cy, off){
+  const dx = (off && off.dx) || 0, dy = (off && off.dy) || 0;
+  // client-координаты считаем ОДИН раз на тап: если страница автопрокрутится
+  // между down и up, оба события всё равно останутся в одной точке канваса
+  // (иначе pointerup «уедет» и тап не распознается как тап).
+  const r = Canvas.canvas.getBoundingClientRect();
+  const evOpts = { clientX: r.left + cx + dx, clientY: r.top + cy + dy, pointerId: 1, bubbles: true, cancelable: true };
+  Canvas.canvas.dispatchEvent(new PointerEvent('pointerdown', evOpts));
+  Canvas.canvas.dispatchEvent(new PointerEvent('pointerup', evOpts));
+}
+// «Очистить метки» без сброса состояния двойного тапа (Counter.reset()
+// сбрасывает undo, но _lastTapTime — нет; в тесте это важно, т.к. она
+// должна вести себя как настоящая сессия)
+function clearMarks(){ Counter.reset(); Canvas._lastTapTime = 0; Canvas._lastTapPos = null; Canvas.resetZoom(); }
+
+(async function(){
+  try {
+    // ---- фикстура: контейнер 420×320, canvas, «фото» 1280×960
+    // Канвас фиксируем (position:fixed), чтобы вывод <pre> и автопрокрутка
+    // страницы не сдвигали его между тапами (в тесте двойного тапа это
+    // критично: координаты тапов привязаны к канвасу).
+    const fixture = document.createElement('div');
+    fixture.style.cssText = 'position:fixed;left:0;top:0;z-index:1';
+    fixture.innerHTML = `
+      <div id="camera-container" style="width:420px;height:320px;position:relative">
+        <canvas id="overlay-canvas"></canvas>
+        <img id="test-image" style="display:none">
+        <button id="zoom-hint" class="hidden"></button>
+      </div>
+      <div id="empty-state"></div>
+      <span id="clear-count">0</span><span id="color-count">0</span><span id="total-count">0</span>
+      <button id="btn-clear-mode"></button><button id="btn-color-mode"></button><button id="btn-undo" disabled></button>`;
+    document.body.appendChild(fixture);
+
+    const img = document.getElementById('test-image');
+    img.src = '../telegram-cloud-photo-size-2-5296576196990675114-y.jpg';
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
+
+    Counter.init(); Canvas.init();
+    Canvas.onPhotoReady(img, img.naturalWidth, img.naturalHeight);
+
+    // Вписанное фото: scaleX = min(420/1280, 320/960) = 0.328125, offsetY = 2.5
+    near('fit scale', Canvas.scaleX, 0.328125, 1e-9);
+    near('fit offsetY', Canvas.offsetY, 2.5, 1e-9);
+    eq('zoom initially 1', Canvas.zoom, 1);
+
+    // ============ 1. ЗУМ: точка под курсором остаётся на месте ============
+    const zsx = 123, zsy = 77;             // точка тапа (координаты канваса)
+    const before = Canvas._toPhoto(zsx, zsy);
+    const changed = Canvas._zoomAt(zsx, zsy, 2);
+    const after = Canvas._toPhoto(zsx, zsy);
+    eq('_zoomAt(2) changes zoom', [changed, Canvas.zoom], [true, 2]);
+    near('photo point under cursor fixed x (zoom)', after.x, before.x, 1e-6);
+    near('photo point under cursor fixed y (zoom)', after.y, before.y, 1e-6);
+    // _toScreen/_toPhoto взаимно обратны при зуме/пане
+    const scr = Canvas._toScreen(before.x, before.y);
+    near('toScreen(toPhoto) roundtrip x', scr.x, zsx, 1e-6);
+    near('toScreen(toPhoto) roundtrip y', scr.y, zsy, 1e-6);
+    // _toScreen совпадает с отрисовкой фото (drawImage)
+    const drawX = Canvas.offsetX * Canvas.zoom + Canvas.panX;
+    const drawY = Canvas.offsetY * Canvas.zoom + Canvas.panY;
+    const drawW = Canvas.photoW * Canvas.scaleX * Canvas.zoom;
+    const drawH = Canvas.photoH * Canvas.scaleY * Canvas.zoom;
+    near('_toScreen matches drawImage x', Canvas._toScreen(0, 0).x, drawX, 1e-9);
+    near('_toScreen matches drawImage y', Canvas._toScreen(0, 0).y, drawY, 1e-9);
+    near('_toScreen matches drawImage right', Canvas._toScreen(Canvas.photoW, Canvas.photoH).x, drawX + drawW, 1e-6);
+    near('_toScreen matches drawImage bottom', Canvas._toScreen(Canvas.photoW, Canvas.photoH).y, drawY + drawH, 1e-6);
+
+    // ---- предел MAX_ZOOM и возврат к MIN_ZOOM
+    Canvas._zoomAt(zsx, zsy, 100);          // запрос 200× → clamp до MAX_ZOOM
+    eq('zoom clamps at MAX_ZOOM', Canvas.zoom, Canvas.MAX_ZOOM);
+    eq('_zoomAt returns false when already at limit', Canvas._zoomAt(zsx, zsy, 2), false);
+    Canvas._zoomAt(zsx, zsy, 0.0001);       // → clamp до 1
+    eq('zoom clamps at MIN_ZOOM', Canvas.zoom, Canvas.MIN_ZOOM);
+    eq('pan reset to 0 at zoom 1 (clamp)', [Canvas.panX, Canvas.panY], [0, 0]);
+    // _zoomAt без фото — false (защита от деления на 0)
+    const savedImg = Canvas.photoImg;
+    Canvas.photoImg = null;
+    eq('_zoomAt without photo returns false', Canvas._zoomAt(zsx, zsy, 2), false);
+    eq('zoom untouched without photo', Canvas.zoom, 1);
+    Canvas.photoImg = savedImg;
+
+    // ============ 2. ИНДИКАТОР ЗУМА ============
+    Canvas._zoomAt(zsx, zsy, 2);
+    const zh = document.getElementById('zoom-hint');
+    eq('zoom hint hidden=false when zoomed', zh.classList.contains('hidden'), false);
+    eq('zoom hint text shows 2.0×', zh.textContent, '🔍 2.0×');
+    Canvas._toggleZoomAt(zsx, zsy);         // зум > 1 → сброс
+    eq('_toggleZoomAt resets zoom to 1', Canvas.zoom, 1);
+    eq('zoom hint hidden again', zh.classList.contains('hidden'), true);
+    Canvas._toggleZoomAt(zsx, zsy);         // зум 1 → приблизить
+    eq('_toggleZoomAt zooms to DOUBLE_TAP_ZOOM', Canvas.zoom, Canvas.DOUBLE_TAP_ZOOM);
+    Canvas.resetZoom();
+    eq('resetZoom clears pan', [Canvas.zoom, Canvas.panX, Canvas.panY], [1, 0, 0]);
+
+    // ============ 3. CLAMP PAN: фото не уводится за край канваса ============
+    // zoom в центр канваса (210,160) при zoom 4: pan ограничен, фото
+    // перекрывает видимую область (нет пустот по краям)
+    Canvas.resetZoom();
+    Canvas._zoomAt(210, 160, 4);
+    const W = Canvas.canvas.width, H = Canvas.canvas.height;
+    const pw = Canvas.photoW * Canvas.scaleX * Canvas.zoom;
+    const ph = Canvas.photoH * Canvas.scaleY * Canvas.zoom;
+    eq('zoom 4 at center: panX within limit', Math.abs(Canvas.panX) <= (pw - W) / 2 + 1e-6, true);
+    eq('zoom 4 at center: panY within limit', Math.abs(Canvas.panY) <= (ph - H) / 2 + 1e-6, true);
+    Canvas.panX = 99999; Canvas.panY = -99999; Canvas._clampPan();
+    near('panX clamped to (pw-W)/2', Canvas.panX, (pw - W) / 2, 1e-9);
+    near('panY clamped to -(ph-H)/2', Canvas.panY, -(ph - H) / 2, 1e-9);
+    // zoom <= 1 → pan всегда 0
+    Canvas.resetZoom(); Canvas.panX = 50; Canvas.panY = -50; Canvas._clampPan();
+    eq('pan clamps to 0 at zoom 1', [Canvas.panX, Canvas.panY], [0, 0]);
+
+    // ============ 4. PINCH: зум не добавляет меток, 2 пальца = zoom + pan ============
+    Counter.reset();
+    Canvas.resetZoom();
+    Canvas._lastTapTime = 0; Canvas._lastTapPos = null;
+    const pd = (id, x, y) => { const r = Canvas.canvas.getBoundingClientRect(); Canvas.canvas.dispatchEvent(new PointerEvent('pointerdown', { pointerId: id, clientX: r.left + x, clientY: r.top + y, bubbles: true })); };
+    const pm = (id, x, y) => { const r = Canvas.canvas.getBoundingClientRect(); Canvas.canvas.dispatchEvent(new PointerEvent('pointermove', { pointerId: id, clientX: r.left + x, clientY: r.top + y, bubbles: true, cancelable: true })); };
+    const pu = (id, x, y) => { const r = Canvas.canvas.getBoundingClientRect(); Canvas.canvas.dispatchEvent(new PointerEvent('pointerup', { pointerId: id, clientX: r.left + x, clientY: r.top + y, bubbles: true })); };
+    pd(11, 160, 160); pd(12, 260, 160);     // два пальца: расстояние 100
+    pm(11, 110, 160); pm(12, 310, 160);     // раздвинули до 200 → k=2, центр тот же
+    eq('pinch-out sets zoom 2', Math.round(Canvas.zoom * 1000) / 1000, 2);
+    eq('pinch adds no marks', Counter.marks.length, 0);
+    pu(11, 110, 160); pu(12, 310, 160);
+    eq('pinch end: no marks added', Counter.marks.length, 0);
+
+    // two-finger pan: сдвигаем ОБА пальца на (+30,+0) без изменения расстояния.
+    // Сначала zoom 4 (фото больше канваса) и pan к центру — иначе clamp
+    // зажмёт pan в 0 и сдвиг будет не виден.
+    clearMarks();
+    Canvas._zoomAt(210, 160, 4);
+    Canvas.panX = 0; Canvas.panY = 0;
+    pd(21, 160, 160); pd(22, 260, 160);
+    pm(21, 190, 160); pm(22, 290, 160);     // оба сдвинуты на +30 px
+    near('two-finger pan moves panX by +30', Canvas.panX, 30, 1e-6);
+    near('two-finger pan keeps panY', Canvas.panY, 0, 1e-6);
+    near('two-finger pan keeps zoom', Canvas.zoom, 4, 1e-9);
+    pu(21, 190, 160); pu(22, 290, 160);
+    Canvas.resetZoom();
+
+    // ============ 5. _findMarkAt ПОД ЗУМОМ: точка тапа = экранная позиция метки ============
+    clearMarks();
+    Counter.addMark(0.5, 0.5, 0, 0.03, 'color');  // fr=0.03 → радиус=28.8 px фото
+    const m0 = Counter.marks[0];
+    Canvas._zoomAt(140, 100, 2);                 // зум в случайную точку (pan != 0)
+    const sp0 = Canvas._toScreen(m0.fx * Canvas.photoW, m0.fy * Canvas.photoH);
+    const p0 = Canvas._toPhoto(sp0.x, sp0.y);
+    eq('_findMarkAt finds mark at its zoomed screen pos',
+       Canvas._findMarkAt(p0.x / Canvas.photoW, p0.y / Canvas.photoH), 0);
+    // Тап в экранной позиции метки (с учётом zoom/pan) удаляет её
+    tapAt(sp0.x, sp0.y);
+    eq('tap on zoomed mark removes it', Counter.marks.length, 0);
+    Counter.undo();
+    eq('undo restores', Counter.marks.length, 1);
+
+    // Тап после зума в другое место добавляет метку в правильные фото-координаты
+    clearMarks();
+    Canvas._zoomAt(100, 80, 2);
+    const tapSx = 250, tapSy = 200;
+    const expP = Canvas._toPhoto(tapSx, tapSy);
+    tapAt(tapSx, tapSy);
+    eq('tap after zoom adds 1 mark', Counter.marks.length, 1);
+    near('tap-after-zoom mark fx maps to photo point', Counter.marks[0].fx, expP.x / Canvas.photoW, 1e-9);
+    near('tap-after-zoom mark fy maps to photo point', Counter.marks[0].fy, expP.y / Canvas.photoH, 1e-9);
+    Counter.reset(); Canvas.resetZoom();
+
+    // ============ 6. ДВОЙНОЙ ТАП: по пустому месту — зум/сброс, по метке — удаление ============
+    // ВАЖНО: «второй тап» должен отстоять от первой метки дальше радиуса
+    // попадания (18 CSS px), иначе он удалит метку (это отдельный тест выше).
+    clearMarks();
+    tapAt(120, 90);
+    eq('double-tap 1st tap (empty) adds mark', Counter.marks.length, 1);
+    await wait(50);
+    // 2-й тап рядом: смещение 20+20=28.3 px < 25 px? НЕТ — окно 25 px,
+    // значит смещение по диагонали должно быть <= 25. Берём (128, 98): 11.3 px,
+    // но это ВНУТРИ радиуса метки (18 px) → удалит метку. Поэтому тап
+    // «по пустому» делаем на (140, 90): 20 px от центра метки — вне 18 px
+    // попадания, внутри 25 px окна двойного тапа.
+    tapAt(140, 90);
+    // 2-й тап съеден зумом (метку не добавляет) — по дизайну
+    eq('double-tap on empty: 2nd tap eaten by zoom (no new mark)', Counter.marks.length, 1);
+    eq('double-tap on empty zooms to DOUBLE_TAP_ZOOM', Canvas.zoom, Canvas.DOUBLE_TAP_ZOOM);
+    eq('double-tap zoom hint visible', document.getElementById('zoom-hint').classList.contains('hidden'), false);
+
+    // второй тап ВНУТРИ метки — удаляет (remove wins over zoom), зума нет
+    clearMarks();
+    tapAt(120, 90);
+    await wait(50);
+    tapAt(122, 91);                           // внутри радиуса метки
+    eq('2nd tap on the new mark removes it (remove wins over zoom)', Counter.marks.length, 0);
+    eq('2nd tap on mark does not zoom', Canvas.zoom, 1);
+
+    // после зума: тап по метке — удаляет (не zoom), зум сохраняется
+    clearMarks();
+    Canvas._zoomAt(100, 80, 2);               // зум в точку, pan = (-100,-80)
+    const spM = Canvas._toScreen(0.5 * Canvas.photoW, 0.5 * Canvas.photoH);
+    tapAt(spM.x, spM.y);                      // пустое место: добавляет метку
+    eq('tap after zoom adds mark', Counter.marks.length, 1);
+    await wait(50);
+    tapAt(spM.x, spM.y);                      // по той же (новой) метке — удаляет
+    eq('tap on mark while zoomed removes it', Counter.marks.length, 0);
+    eq('tap on mark while zoomed keeps zoom', Canvas.zoom, 2);
+
+    // двойной тап по пустому при зуме → сброс
+    clearMarks();
+    Canvas._zoomAt(100, 80, 2);
+    tapAt(300, 250);
+    await wait(50);
+    tapAt(320, 250);                          // 20 px от первого: вне радиуса метки, внутри окна
+    eq('double-tap on empty while zoomed resets zoom', Canvas.zoom, 1);
+    eq('reset-tap: 2nd tap eaten by reset (no new mark)', Counter.marks.length, 1);
+
+    // медленные два тапа (пауза > окна) — две метки, зума нет
+    clearMarks();
+    tapAt(100, 250);
+    await wait(Canvas.DOUBLE_TAP_MS + 70);
+    tapAt(200, 250);
+    eq('slow double tap = two marks, no zoom', [Counter.marks.length, Canvas.zoom], [2, 1]);
+
+    // ============ 7. РЕЖИМ ЛИНЕЙКИ: тап не съедается двойным тапом ============
+    clearMarks(); Ruler.reset();
+    Canvas.rulerMode = true; Canvas._rulerFirst = null;
+    const prevPrompt = window.prompt; window.prompt = () => '50';
+    tapAt(150, 120);                          // первая риска (пустое место)
+    eq('ruler mode: 1st tap sets first tick', !!Canvas._rulerFirst, true);
+    await wait(30);
+    tapAt(151, 120);                          // вторая риска через 30 мс — тоже риска, не double-tap
+    eq('ruler mode: 2nd tap calibrates', [Canvas.rulerMode, !!Ruler.p1, !!Ruler.p2], [false, true, true]);
+    eq('ruler mode: no marks added', Counter.marks.length, 0);
+    eq('ruler mode: no zoom from double-tap', Canvas.zoom, 1);
+    window.prompt = prevPrompt;
+
+    // ============ 8. ПОРОГ НОМЕРОВ (r >= 9 CSS px) ============
+    Counter.reset(); Canvas.resetZoom();
+    const zx = Canvas.scaleX;                // 0.328125 → r = fr*960*0.328125
+    const frAt9 = 9 / (960 * zx);            // fr, при котором r = 9
+    Counter.addMark(0.5, 0.5, 0, frAt9 * 0.8, 'color');        // r ≈ 7.2 < 9 → без номера
+    Counter.addMark(0.3, 0.3, 0, frAt9 * 1.2, 'color');        // r ≈ 10.8 → номер
+    eq('LABEL_MIN_R is 9', Canvas.LABEL_MIN_R, 9);
+    Canvas.showLabels = true; Canvas.redraw();
+    // «шпион» на fillText: _drawMark рисует номер тем же контекстом Canvas
+    const origFillText = Canvas.ctx.fillText;
+    let calls = [];
+    Canvas.ctx.fillText = (s, x, y) => { calls.push(String(s)); return origFillText.call(Canvas.ctx, s, x, y); };
+    Canvas._drawMark(Counter.marks[0], 0, false);
+    eq('small circle (r<9) draws no label', calls.length, 0);
+    calls = [];
+    Canvas._drawMark(Counter.marks[1], 1, false);
+    eq('circle r>=9 draws label "2"', calls, ['2']);
+    calls = [];
+    Canvas.showLabels = false;
+    Canvas._drawMark(Counter.marks[1], 1, false);
+    eq('showLabels=false draws no label', calls.length, 0);
+    Canvas.ctx.fillText = origFillText;
+    Canvas.showLabels = true;
+
+    // ============ 9. КОЛЬЦО ВЫБРОСА (_outlierFlags) ============
+    // медиана fr = 0.01; выброс — fr > 2.5 × медиана
+    const base = [];
+    for (let i = 0; i < 9; i++) base.push({ fx: 0.1 + i * 0.05, fy: 0.2, type: 'color', fr: 0.01 });
+    base.push({ fx: 0.9, fy: 0.8, type: 'clear', fr: 0.03 });   // 3× медианы → выброс
+    const flags = Canvas._outlierFlags(base);
+    eq('outlier flag only for the big mark', flags.filter(Boolean).length, 1);
+    eq('outlier is the last mark', flags[flags.length - 1], true);
+    eq('normal marks not flagged', flags.slice(0, -1).every(f => !f), true);
+    // граница: ровно 2.5× медианы — не выброс (строгое >)
+    const edge = base.slice(0, 9).map(m => ({ ...m }));
+    edge.push({ fx: 0.9, fy: 0.8, type: 'color', fr: 0.01 * Canvas.OUTLIER_FACTOR });
+    eq('fr == 2.5×median is not an outlier', Canvas._outlierFlags(edge).filter(Boolean).length, 0);
+    const justOver = base.slice(0, 9).map(m => ({ ...m }));
+    justOver.push({ fx: 0.9, fy: 0.8, type: 'color', fr: 0.01 * Canvas.OUTLIER_FACTOR + 1e-6 });
+    eq('fr > 2.5×median is an outlier', Canvas._outlierFlags(justOver).filter(Boolean).length, 1);
+    // мало меток — медиана ненадёжна, выбросы по fr не считаем
+    const few = base.slice(0, 3).map(m => ({ ...m, confidence: 0.9 }));
+    few.push({ fx: 0.9, fy: 0.8, type: 'color', fr: 0.05 });
+    eq('few marks → fr outliers not flagged', Canvas._outlierFlags(few).filter(Boolean).length, 0);
+    // confidence-флаг работает уже с 5 метками (не зависит от медианы):
+    const fewConf = few.slice(0, 3).concat([{ fx: 0.5, fy: 0.5, type: 'clear', fr: 0.01, confidence: 0.9 },
+                                            { fx: 0.6, fy: 0.5, type: 'clear', fr: 0.01, confidence: 0.1 }]);
+    eq('few marks (5) → confidence outlier flagged',
+       Canvas._outlierFlags(fewConf).filter(Boolean).length, 1);
+    eq('few marks (5) → confidence index is 4', Canvas._outlierFlags(fewConf)[4], true);
+    // confidence-сигнал (на будущее): явно низкая уверенность → выброс даже при обычном fr
+    const conf = base.slice(0, 9).map((m, i) => ({ ...m, confidence: i === 4 ? 0.1 : 0.9 }));
+    eq('low mark.confidence flags outlier', Canvas._outlierFlags(conf).filter(Boolean).length, 1);
+    eq('low confidence index is 4', Canvas._outlierFlags(conf)[4], true);
+    // ручные метки (fr=0) в медиану не попадают и не флагуются
+    const manual = base.slice(0, 9).map(m => ({ ...m }));
+    manual.push({ fx: 0.5, fy: 0.6, type: 'clear', r: 5, fr: 0 });   // ручная метка
+    eq('manual mark (fr=0) not outlier', Canvas._outlierFlags(manual)[9], false);
+
+    // ---- кольцо реально рисуется пунктиром (DRAW-проверка через контекст)
+    Counter.reset(); Canvas.resetZoom();
+    for (const m of base) Counter.addMark(m.fx, m.fy, 0, m.fr, m.type);
+    Canvas.showOutliers = true;
+    Canvas._outlierFlags = Canvas._outlierFlags.bind(Canvas);
+    // Считаем ТОЛЬКО пунктир с цветом кольца (#ffd600): в канвасе есть и
+    // другие пунктиры (линейка #00c853, ROI #ffd54f) — их не считаем.
+    let dashed = 0;
+    const origSetLineDash = Canvas.ctx.setLineDash.bind(Canvas.ctx);
+    const origStroke = Canvas.ctx.stroke.bind(Canvas.ctx);
+    Canvas.ctx.stroke = () => {
+      if (Canvas.ctx.strokeStyle === '#ffd600') {
+        const d = Canvas.ctx.getLineDash();
+        if (d && d.length) dashed++;
+      }
+      return origStroke();
+    };
+    Canvas.redraw();
+    eq('redraw draws a dashed yellow ring for the outlier', dashed >= 1, true);
+    // showOutliers=false → жёлтого пунктира нет
+    Canvas.showOutliers = false;
+    dashed = 0;
+    Canvas.redraw();
+    eq('showOutliers=false draws no yellow dashed ring', dashed, 0);
+    Canvas.ctx.stroke = origStroke;
+    Canvas.ctx.setLineDash = origSetLineDash;
+    Canvas.showOutliers = true;
+
+    // ---- экспорт: контуры + бейдж не сломаны, выброс получает жёлтое кольцо
+    Counter.reset();
+    for (const m of base) Counter.addMark(m.fx, m.fy, 0, m.fr, m.type);
+    const expC = Canvas.exportImage();
+    eq('export dims = photo dims', [expC.width, expC.height], [1280, 960]);
+    const ed = expC.getContext('2d').getImageData(0, 0, expC.width, expC.height).data;
+    let yellow = 0, pink = 0;
+    for (let i = 0; i < ed.length; i += 4) {
+      const r = ed[i], g = ed[i + 1], b = ed[i + 2];
+      if (r > 200 && g > 170 && b < 90) yellow++;           // #ffd600 пунктир
+      if (r > 200 && g < 160 && b > 120 && b < 200) pink++;
+    }
+    eq('export draws yellow dashed ring for outlier', yellow > 50, true);
+    eq('export still draws pink contours', pink > 50, true);
+    // opts.showOutliers=false → без жёлтого
+    const expNo = Canvas.exportImage({ showOutliers: false });
+    const nd = expNo.getContext('2d').getImageData(0, 0, expNo.width, expNo.height).data;
+    let yellowNo = 0;
+    for (let i = 0; i < nd.length; i += 4) {
+      if (nd[i] > 200 && nd[i + 1] > 170 && nd[i + 2] < 90) yellowNo++;
+    }
+    eq('export with showOutliers=false: no yellow ring', yellowNo, 0);
+    L('INFO export yellow px=' + yellow + ' pink px=' + pink);
+
+    // ============ 10. TOGGLE showLabels / showOutliers: свойства и перерисовка ============
+    eq('showLabels defaults true', Canvas.showLabels, true);
+    eq('showOutliers defaults true', Canvas.showOutliers, true);
+    Canvas.showLabels = false; Canvas.redraw();
+    Canvas.showLabels = true;
+
+    // ============ 11. РЕСАЙЗ: метки остаются на месте (доли), pan пересчитан ============
+    Counter.reset();
+    Counter.addMark(0.25, 0.75, 0, 0.01, 'color');
+    Canvas._zoomAt(210, 160, 2);
+    const ctr = document.getElementById('camera-container');
+    const ow = ctr.clientWidth, oh = ctr.clientHeight;
+    Object.defineProperty(ctr, 'clientWidth', { value: 600, configurable: true });
+    Object.defineProperty(ctr, 'clientHeight', { value: 260, configurable: true });
+    Canvas._resize();
+    eq('marks survive resize', Counter.marks.length, 1);
+    near('mark fx unchanged after resize', Counter.marks[0].fx, 0.25, 1e-12);
+    // pan после ресайза не выходит за новые границы
+    const nW = Canvas.canvas.width, nH = Canvas.canvas.height;
+    const npw = Canvas.photoW * Canvas.scaleX * Canvas.zoom, nph = Canvas.photoH * Canvas.scaleY * Canvas.zoom;
+    eq('panX within bounds after resize', Math.abs(Canvas.panX) <= (npw - nW) / 2 + 1e-6, true);
+    eq('panY within bounds after resize', Math.abs(Canvas.panY) <= (nph - nH) / 2 + 1e-6, true);
+    Object.defineProperty(ctr, 'clientWidth', { value: ow, configurable: true });
+    Object.defineProperty(ctr, 'clientHeight', { value: oh, configurable: true });
+    Canvas._resize();
+
+    // ============ 12. clear() сбрасывает зум ============
+    Canvas._zoomAt(100, 100, 2);
+    Canvas.clear();
+    eq('clear() resets zoom', [Canvas.zoom, Canvas.panX, Canvas.panY], [1, 0, 0]);
+
+    L('RESULT: pass=' + pass + ' fail=' + fail);
+  } catch (e) {
+    fail++;
+    L('EXCEPTION: ' + (e && e.stack ? e.stack.slice(0, 500) : e));
+    L('RESULT: pass=' + pass + ' fail=' + fail);
+  }
+})();
+</script>
+</body></html>
