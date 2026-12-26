@@ -33,6 +33,13 @@ const App = {
       this._runAutoDetect();
     });
 
+    // Слайдер «Stone Size» (XS/S/M/L) — подсказка детектору, какой размер камня
+    const sizeSlider = document.getElementById('stone-size');
+    if (sizeSlider) {
+      sizeSlider.addEventListener('input', () => this._updateSizeLabel());
+      this._updateSizeLabel();
+    }
+
     // Кнопка «Контуры» — изображение с отмеченными камнями
     document.getElementById('btn-export').addEventListener('click', () => {
       this._openExport();
@@ -202,6 +209,27 @@ const App = {
     }
   },
 
+  /* ---------- Размер камня (подсказка детектору) ---------- */
+  // Значения слайдера: 0=XS, 1=S, 2=M, 3=L → делитель min(W,H)
+  _sizeDivisors: [220, 150, 100, 65],
+  _sizeLabels: ['XS', 'S', 'M', 'L'],
+
+  _sizeIndex() {
+    const el = document.getElementById('stone-size');
+    if (!el) return 2; // по умолчанию M
+    const i = parseInt(el.value, 10);
+    return (i >= 0 && i < this._sizeDivisors.length) ? i : 2;
+  },
+
+  _getSizeDiv() {
+    return this._sizeDivisors[this._sizeIndex()];
+  },
+
+  _updateSizeLabel() {
+    const el = document.getElementById('stone-size-label');
+    if (el) el.textContent = this._sizeLabels[this._sizeIndex()];
+  },
+
   /* ---------- Авто-распознавание ---------- */
   async _runAutoDetect() {
     if (!Camera.hasPhoto) {
@@ -222,7 +250,9 @@ const App = {
       const img = document.getElementById('photo-img');
       const w = img.naturalWidth;
       const h = img.naturalHeight;
-      marks = Detector.detect(img, w, h);
+      // размер камня из слайдера «Stone Size» (XS/S/M/L → 220/150/100/65)
+      const sizeDiv = this._getSizeDiv();
+      marks = Detector.detect(img, w, h, { sizeDiv });
     } catch (err) {
       console.error('Auto detect error:', err);
       Toast.show('⚠️ Не удалось загрузить OpenCV. Попробуйте позже.');
@@ -240,7 +270,7 @@ const App = {
     Counter.reset();
     marks.forEach(m => {
       Counter.currentMode = m.type;
-      Counter.addMark(m.fx, m.fy, m.r);
+      Counter.addMark(m.fx, m.fy, 0, m.fr, m.type);
     });
 
     const c = Counter.getCounts();

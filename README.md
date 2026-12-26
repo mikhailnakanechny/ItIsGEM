@@ -29,7 +29,7 @@
 | Feature | Status |
 |---|---|
 | Camera capture (`getUserMedia`) | ✅ |
-| Automatic detection of colored stones (OpenCV.js) | ✅ |
+| Automatic detection of colored + clear stones (OpenCV.js) | ✅ |
 | Manual marking (tap a stone) | ✅ |
 | Clear / Color stone modes | ✅ |
 | Undo / Reset | ✅ |
@@ -48,12 +48,12 @@
 | Frontend | Vanilla JS — no framework, 7 modules |
 | Camera | `getUserMedia` (facingMode: environment), `<video>` |
 | Marking | Canvas 2D — taps, circles, export |
-| Computer vision | **OpenCV.js 4.8** (wasm): HSV masks + `HoughCircles` |
+| Computer vision | **OpenCV.js 4.8** (wasm): LAB ΔE background mask + distance transform + local maxima |
 | Storage | LocalStorage (measurement history, up to 100 entries) |
 | PWA | `manifest.json` + Service Worker + icons |
 | Hosting | GitHub Pages (HTTPS) |
 | CI/CD | GitHub Actions (`deploy.yml`) — push to `main` auto-deploys |
-| Tests | 8 pages in `tests/detect/` — 79 assertions |
+| Tests | 7 pages in `tests/detect/` — 100 assertions |
 
 ---
 
@@ -67,14 +67,37 @@
         manual fix (tap a missed stone)
 ```
 
-### Detection (OpenCV.js)
+### Detection (OpenCV.js) — adaptive, no color presets
 
-1. **HSV mask** per color: red `H 0-10 / 170-180`, blue `90-115`, green `40-85`, purple `120-155`, with a brightness floor `V ≥ 100` to reject dark surfaces (wood/table)
-2. **HoughCircles** on the binary mask finds the stones
-3. Circle radii scale with the photo size (`min(W,H)/320 … /80`)
-4. **Dedupe** removes overlapping detections (distance uses `fx`×W and `fy`×H)
+The detector uses a **background-delta + distance-transform + local-maxima**
+pipeline that works under warm or cool lighting and on any tray color:
 
-On the sample photo (1280×960): **~610 stones** (red + blue clusters).
+1. **Downscale** the photo so `max(W,H) ≤ 1024` (fast wasm processing)
+2. **Background calibration**: the median LAB color is sampled from a grid of
+   points across the image (so the tray/table color is learned automatically, not
+   hardcoded)
+3. **Foreground mask**: ΔE color distance from the background
+   (`sqrt(dL² + da² + db²)` in LAB) → Otsu threshold (min 18) →
+   morphological open/close to remove dust and fill glare
+4. **Split touching stones** with the Euclidean distance transform: a pixel is a
+   stone center when it equals its neighborhood maximum of the distance map
+   (dilate + compare) and its radius ≥ `minDist × 0.38`
+5. **Classify** each stone by chroma: `color` (◆) when chroma > 22 or
+   saturation > 45, otherwise `clear` (◇)
+6. All OpenCV matrices are deleted in `finally` (no wasm memory leaks)
+
+The **Stone size** slider next to the Auto button tunes the splitting for
+tiny melee (XS) vs larger stones (L): divisor 220 / 150 / 100 / 65.
+The frame border (tray edge / table) is masked out, and oversized blobs are
+ignored, so edges don't produce false circles.
+
+On the sample photo (1280×960): **~610 stones** (color + clear).
+
+### Tap-to-remove false positives
+
+Tapping an existing circle removes that stone (not just "undo the last one");
+**↩ Undo** restores the removed stone, and in the order actions happened.
+Tapping empty space adds a new manual stone.
 
 ### Export
 

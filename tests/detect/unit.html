@@ -54,6 +54,26 @@
     Counter.undo();
     eq('after undo', Counter.getCounts(), { clear: 1, color: 0, total: 1 });
 
+    // --- removeMark + undo of removal ---
+    Counter.reset();
+    Counter.addMark(0.1, 0.1, 1, 0.01, 'color');
+    Counter.addMark(0.2, 0.2, 1, 0.01, 'clear');
+    Counter.addMark(0.3, 0.3, 1, 0.01, 'color');
+    eq('3 marks before remove', Counter.getCounts(), { clear: 1, color: 2, total: 3 });
+    Counter.removeMark(1); // remove the clear one
+    eq('removeMark drops middle', Counter.getCounts(), { clear: 0, color: 2, total: 2 });
+    Counter.undo();
+    eq('undo removal restores middle', Counter.getCounts(), { clear: 1, color: 2, total: 3 });
+    eq('restored mark type', Counter.marks[1].type, 'clear');
+    Counter.removeMark(0);
+    Counter.removeMark(Counter.marks.length - 1);
+    eq('two removes', Counter.getCounts(), { clear: 1, color: 0, total: 1 });
+    Counter.undo();
+    eq('undo second remove', Counter.getCounts().total, 2);
+    Counter.undo();
+    eq('undo first remove', Counter.getCounts().total, 3);
+    Counter.reset();
+
     Counter.reset();
     eq('after reset', Counter.getCounts(), { clear: 0, color: 0, total: 0 });
     eq('hasMarks false', Counter.hasMarks(), false);
@@ -79,6 +99,7 @@
       { fx: 0.6, fy: 0.5, type: 'color', r: 5 },
     ];
     eq('dedupe drops 1', Detector._dedupe(dupMarks, 6, 1280).length, 2);
+    eq('dedupe uses imgH for dy', Detector._dedupe([{fx:0.5,fy:0.5},{fx:0.5,fy:0.5001},{fx:0.5,fy:0.503}], 6, 1280, 960).length, 1);
     eq('dedupe keeps far ones', Detector._dedupe(dupMarks, 2, 1280).length, 2); // 0.5001 dups 0.5; 0.6 stays
     eq('summarize all color', Detector.summarize(dupMarks), { color: 3, clear: 0, total: 3 });
     eq('summarize mixed', Detector.summarize([{ type: 'clear' }, { type: 'color' }, { type: 'clear' }]), { color: 1, clear: 2, total: 3 });

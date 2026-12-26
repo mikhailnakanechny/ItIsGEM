@@ -66,6 +66,11 @@
       <div class="actions">
         <button id="btn-calc" class="action-btn calc-btn" title="Подвести итог">📊 Подсчёт</button>
         <button id="btn-auto" class="action-btn auto-btn" title="Авто-распознавание">🤖 Авто</button>
+        <label class="size-control" title="Размер камня для авто-распознавания">
+          <span class="size-label">Stone size</span>
+          <input type="range" id="stone-size" min="0" max="3" step="1" value="2" />
+          <span id="stone-size-label" class="size-value">M</span>
+        </label>
         <button id="btn-export-test" class="action-btn export-btn" title="Картинка с контурами">🖼 Контуры</button>
         <button id="btn-undo" class="action-btn" title="Отмена" disabled>↩ Отмена</button>
         <button id="btn-reset" class="action-btn danger" title="Сброс">🗑 Сброс</button>
@@ -193,7 +198,9 @@
           const img = Canvas.photoImg;
           const w = Canvas.photoW;
           const h = Canvas.photoH;
-          marks = Detector.detect(img, w, h);
+          const sizeEl = document.getElementById('stone-size');
+          const sizeDiv = sizeEl ? [220,150,100,65][parseInt(sizeEl.value,10) || 2] : 100;
+          marks = Detector.detect(img, w, h, { sizeDiv });
         } catch (err) {
           console.error('Auto detect error:', err);
           Toast.show('⚠️ Не удалось загрузить OpenCV. Попробуйте позже.');
@@ -209,7 +216,7 @@
         Counter.reset();
         marks.forEach(m => {
           Counter.currentMode = m.type;
-          Counter.addMark(m.fx, m.fy, m.r);
+          Counter.addMark(m.fx, m.fy, 0, m.fr, m.type);
         });
 
         const c = Counter.getCounts();

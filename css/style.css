@@ -428,3 +428,27 @@ body {
   flex: 1;
   width: auto;
 }
+
+/* ---- Stone Size slider (auto-detect hint) ---- */
+.size-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius);
+  background: var(--surface2);
+  font-size: 0.75rem;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.size-control .size-label { font-weight: 600; }
+.size-control .size-value {
+  min-width: 22px;
+  text-align: center;
+  font-weight: 700;
+  color: var(--accent);
+}
+.size-control input[type="range"] {
+  width: 70px;
+  accent-color: var(--accent);
+}

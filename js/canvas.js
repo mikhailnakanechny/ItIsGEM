@@ -116,12 +116,39 @@ const Canvas = {
     const fx = imgX / this.photoW;
     const fy = imgY / this.photoH;
 
-    Counter.addMark(fx, fy); // → counter:changed → redraw()
+    // Тап по существующей метке удаляет её (ложные срабатывания авто-детекции).
+    // Радиус попадания — max(0.025, fr * 1.3) в долях min(photoW, photoH).
+    const hitIdx = this._findMarkAt(fx, fy);
+    if (hitIdx >= 0) {
+      Counter.removeMark(hitIdx); // → counter:changed → redraw()
+    } else {
+      Counter.addMark(fx, fy); // → counter:changed → redraw()
+    }
 
     // Haptic feedback (если доступен)
     if (navigator.vibrate) {
       navigator.vibrate(15);
     }
+  },
+
+  /**
+   * Найти метку под тапом.
+   * Радиус попадания — max(0.025, mark.fr * 1.3) в долях min(W,H).
+   * @returns {number} индекс метки или -1
+   */
+  _findMarkAt(fx, fy) {
+    const marks = Counter.marks;
+    if (marks.length === 0) return -1;
+    const s = Math.min(this.photoW, this.photoH);
+    // перебираем с конца: верхняя (последняя) метка приоритетнее
+    for (let i = marks.length - 1; i >= 0; i--) {
+      const m = marks[i];
+      const dx = (fx - m.fx) * this.photoW / s;
+      const dy = (fy - m.fy) * this.photoH / s;
+      const hitR = Math.max(0.025, (m.fr || 0) * 1.3);
+      if (dx * dx + dy * dy <= hitR * hitR) return i;
+    }
+    return -1;
   },
 
   /** Нарисовать одну метку */
@@ -130,8 +157,12 @@ const Canvas = {
     const x = mark.fx * this.photoW * this.scaleX + this.offsetX;
     const y = mark.fy * this.photoH * this.scaleY + this.offsetY;
 
-    const r = 20;
-    const glow = 30;
+    // Радиус: если детектор записал fr (доля min(W,H)) — рисуем по размеру камня
+    // (но не мельче 6 px визуально), иначе — ручная метка фиксированного размера.
+    const minSide = Math.min(this.photoW, this.photoH);
+    const autoR = mark.fr ? mark.fr * minSide * this.scaleX : 0;
+    const r = Math.max(6, autoR || 20);
+    const glow = r * 1.5;
     const color = mark.type === 'clear' ? '#4fc3f7' : '#ff6e9f';
 
     // Свечение
@@ -199,10 +230,13 @@ const Canvas = {
     // Основные контуры: синие — бесцветные, розовые — цветные.
     // Тёмный ореол — только if меток немного (иначе плотные кучи
     // превращаются в чёрное пятно).
+    const minSide = Math.min(W, H);
     for (const m of marks) {
       const x = m.fx * W;
       const y = m.fy * H;
-      const r = m.r && m.r > 0 ? m.r : defaultR;
+      // fr — радиус в долях min(W,H) (из детектора); r — в пикселях фото
+      const r = m.fr && m.fr > 0 ? m.fr * minSide
+              : (m.r && m.r > 0 ? m.r : defaultR);
 
       if (!dense) {
         ctx.beginPath();

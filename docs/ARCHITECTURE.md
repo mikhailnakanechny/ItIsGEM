@@ -46,7 +46,7 @@ ItIsGEM/
 | `counter.js` | Marks array (`{fx, fy, type, r}`), counts, undo/reset, emits `counter:changed` |
 | `canvas.js` | Renders photo + marks on the overlay canvas, converts taps ↔ photo fractions, `exportImage()` |
 | `camera.js` | `getUserMedia`, capture frame → data URL, camera retry, readiness flag |
-| `detector.js` | Loads OpenCV.js (with timeout), HSV masks + `HoughCircles`, dedupe |
+| `detector.js` | Loads OpenCV.js (timeout), LAB ΔE background mask, distance-transform peaks, color/clear classification |
 | `storage.js` | History in `localStorage` (max 100) |
 | `toast.js` | Shared toast notifications |
 | `app.js` | Wires buttons/modals, history rendering, export modal, auto-detect orchestration |
@@ -72,18 +72,38 @@ to canvas pixels).
 
 ## Detection pipeline (detector.js)
 
-1. Photo → temp canvas → `ImageData` → `cv.matFromImageData`
-2. RGB → HSV (`cv.COLOR_RGBA2RGB`, `cv.COLOR_RGB2HSV`)
-3. For each color range (red, blue, green, purple) build a binary mask via
-   `inRange` with a bright-value floor (`V` thresholds differ per color:
-   red 100, blue 100, green 60, purple 60)
-4. `cv.HoughCircles` on the mask → circles `[x, y, r]`
-5. Radius scaling from image size: `minR = S/320`, `maxR = S/80`,
-   `minDist = S/160` where `S = min(W,H)`
-6. `_dedupe(marks, minDist, W, H)`
+Adaptive **background-delta + distance transform + local maxima** pipeline
+(no hardcoded color presets, works with colored trays and warm/cool light):
 
-Memory: every `cv.Mat` (including the Scalar bound Mats for `inRange`) is
-`.delete()`d — otherwise the wasm heap grows.
+1. **Downscale**: resize to `max(W,H) ≤ 1024` (`cv.resize`, INTER_AREA);
+   output coordinates are normalized fractions `fx/fy = x/W`, `y/H`
+2. **Background**: median LAB color sampled on a 12×10 grid across the image
+   (robust to gems covering <50% of the frame; corners may be table/wood)
+3. **Mask**: `ΔE = sqrt(dL² + da² + db²)` from the background in LAB
+   (`absdiff` + `magnitude`), Gaussian blur 3×3, Otsu threshold
+   (`min 18`), `morphologyEx` open(3×3) + close(3×3)
+4. **Peaks**: `cv.distanceTransform(mask, dist, DIST_L2, 5)`; dilate the
+   distance map with an ellipse of `minDist` (stone diameter in px) and keep
+   pixels where `dist === dilated` and `dist ≥ minDist × 0.38`
+   (`sizeDiv` 220/150/100/65 from the Stone-size slider). Frame border band
+   is masked out and `r > min(W,H)/25` is rejected (tray/table edge)
+5. **Classify**: chroma `sqrt((a−128)² + (b−128)²) > 22` or HSV `S > 45`
+   → `color`, otherwise `clear`. Each mark is `{fx, fy, fr, type}` where
+   `fr = r / min(W,H)`
+6. **Memory**: every `cv.Mat` / `cv.MatVector` is created inside
+   `try { … } finally { … }` and deleted there — verified 5 consecutive runs
+   do not grow `cv.HEAPU8`
+
+The `Stone size` slider (XS/S/M/L → 220/150/100/65) tunes the splitting
+for tiny melee vs larger stones.
+
+## Tap-to-remove
+
+`canvas._handleTap` first checks `_findMarkAt(fx, fy)` — hit radius
+`max(0.025, fr × 1.3)` in fractions of `min(W,H)`. If a mark is hit, the tap
+removes it (`Counter.removeMark(index)`); otherwise it adds a manual stone.
+`Counter.undoStack` stores `{action:'add'|'remove'}` entries so **Undo**
+reverses either action in order.
 
 ---
 
@@ -113,11 +133,12 @@ and **📤 Share** (Web Share API with a file, falls back to download).
 ### v2 — Auto detection
 
 - [x] OpenCV.js integration
-- [x] Circle detection (HoughCircles)
-- [x] Size filter (radius range scaling)
-- [x] Color vs clear classification (HSV ranges)
-- [x] Manual correction after auto-count
-- [ ] Clear-stone detection (by highlights/contrast)
+- [x] Adaptive background (LAB ΔE) — no HSV presets
+- [x] Touching-cluster splitting (distance transform + local maxima)
+- [x] Color vs clear classification (chroma/saturation)
+- [x] Manual correction after auto-count (tap-to-remove + undo)
+- [x] Clear-stone detection (chroma below threshold → `clear`)
+- [ ] Stone-size auto-detection (currently a manual XS/S/M/L slider)
 
 ### v3 — Sync
 
@@ -149,4 +170,4 @@ For PWA: open in Chrome on the phone → "Add to Home screen"
 - **MediaDevices API** — camera access
 - **Canvas 2D** — stone marking + export
 - **LocalStorage** — measurement history
-- **OpenCV.js** — automatic detection (HoughCircles + HSV masks)
+- **OpenCV.js** — automatic detection (LAB ΔE mask + distance transform + local maxima)

@@ -12,7 +12,13 @@
 (async function () {
   const out = document.getElementById('out');
   const lines = [];
+  let pass = 0, fail = 0;
   function log(s) { lines.push(s); out.textContent = lines.join('\n'); out.setAttribute('data-res', lines.join(' | ')); }
+  function eq(name, got, exp) {
+    const ok = JSON.stringify(got) === JSON.stringify(exp);
+    if (ok) pass++; else fail++;
+    log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ': got ' + JSON.stringify(got) + ' expected ' + JSON.stringify(exp)));
+  }
   try {
     log('Detector: ' + typeof Detector);
     await Detector.init();
@@ -27,11 +33,34 @@
     const color = marks.filter(m => m.type === 'color').length;
     const clear = marks.filter(m => m.type === 'clear').length;
     log('color=' + color + ' clear=' + clear);
+
+    // Sample photo: ~600-630 stones (pipeline tuned; +-5% tolerance)
+    eq('sample count in 600..630', marks.length >= 600 && marks.length <= 630, true);
+    eq('both types present (color)', color > 0, true);
+    eq('both types present (clear)', clear > 0, true);
+    eq('every mark has type color|clear', marks.every(m => m.type === 'color' || m.type === 'clear'), true);
+    eq('coordinates normalized 0..1 (fx)', marks.every(m => m.fx >= 0 && m.fx <= 1), true);
+    eq('coordinates normalized 0..1 (fy)', marks.every(m => m.fy >= 0 && m.fy <= 1), true);
+    eq('radius fraction 0 < fr < 1', marks.every(m => m.fr > 0 && m.fr < 1), true);
+
+    // Memory leak check: 5 consecutive detect() runs, wasm heap must not grow
+    const heapBefore = cv.HEAPU8.length;
+    for (let i = 0; i < 5; i++) Detector.detect(img, img.naturalWidth, img.naturalHeight);
+    const heapAfter = cv.HEAPU8.length;
+    eq('no wasm heap growth across 5 runs', heapAfter <= heapBefore, true);
+    log('heap before=' + heapBefore + ' after=' + heapAfter);
+
+    log('RESULT: pass=' + pass + ' fail=' + fail);
+
     // draw overlay
     const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
     const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0);
-    ctx.strokeStyle = '#0f0'; ctx.lineWidth = 2;
-    for (const m of marks) { ctx.beginPath(); ctx.arc(m.fx*c.width, m.fy*c.height, 5, 0, Math.PI*2); ctx.stroke(); }
+    ctx.lineWidth = 2;
+    for (const m of marks) {
+      ctx.strokeStyle = m.type === 'clear' ? '#4fc3f7' : '#ff6e9f';
+      ctx.beginPath(); ctx.arc(m.fx*c.width, m.fy*c.height, Math.max(3, m.fr*Math.min(c.width,c.height)), 0, Math.PI*2); ctx.stroke();
+    }
+    c.style.maxWidth = '100%';
     document.body.appendChild(c);
     const crop = document.createElement('canvas'); crop.width = 600; crop.height = 420;
     crop.getContext('2d').drawImage(c, 150, 280, 220, 154, 0, 0, 600, 420);

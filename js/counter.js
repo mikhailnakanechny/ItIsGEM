@@ -7,8 +7,12 @@ const Counter = {
   currentMode: 'clear', // 'clear' | 'color'
 
   // Массив всех поставленных меток
-  // Каждая метка: { fx, fy, type: 'clear'|'color' }  — доли фото 0..1
+  // Каждая метка: { fx, fy, type: 'clear'|'color', r?, fr? }
+  // fx, fy — доли фото 0..1; r — радиус в пикселях фото; fr — радиус в долях min(W,H)
   marks: [],
+
+  // Стек отмены: { action: 'add', mark } | { action: 'remove', index, mark }
+  undoStack: [],
 
   /* ---------- DOM refs ---------- */
   $clearCount: null,
@@ -44,16 +48,37 @@ const Counter = {
   },
 
   /** Добавить метку (fx, fy — доли фото 0..1) */
-  addMark(fx, fy, r) {
-    this.marks.push({ fx, fy, type: this.currentMode, r: r || 0 });
+  addMark(fx, fy, r, fr, type) {
+    const mark = { fx, fy, type: type || this.currentMode, r: r || 0, fr: fr || 0 };
+    this.marks.push(mark);
+    this.undoStack.push({ action: 'add', mark });
     this._updateUI();
     this.hideEmptyState();
   },
 
-  /** Отменить последнюю метку */
+  /** Удалить конкретную метку по индексу (тап по существующей метке) */
+  removeMark(index) {
+    if (index < 0 || index >= this.marks.length) return false;
+    const [mark] = this.marks.splice(index, 1);
+    this.undoStack.push({ action: 'remove', index, mark });
+    this._updateUI();
+    if (this.marks.length === 0) this.showEmptyState();
+    return true;
+  },
+
+  /** Отменить последнее действие (добавление или удаление метки) */
   undo() {
-    if (this.marks.length === 0) return;
-    this.marks.pop();
+    if (this.undoStack.length === 0) return;
+    const e = this.undoStack.pop();
+    if (e.action === 'add') {
+      // отменяем добавление — убираем последнюю метку
+      const i = this.marks.lastIndexOf(e.mark);
+      if (i >= 0) this.marks.splice(i, 1);
+    } else if (e.action === 'remove') {
+      // отменяем удаление — вставляем метку обратно
+      const i = Math.min(e.index, this.marks.length);
+      this.marks.splice(i, 0, e.mark);
+    }
     this._updateUI();
     if (this.marks.length === 0) this.showEmptyState();
   },
@@ -61,6 +86,7 @@ const Counter = {
   /** Сбросить всё */
   reset() {
     this.marks = [];
+    this.undoStack = [];
     this._updateUI();
     this.showEmptyState();
   },
@@ -87,7 +113,7 @@ const Counter = {
     this.$clearCount.textContent = clear;
     this.$colorCount.textContent = color;
     this.$totalCount.textContent = total;
-    this.$btnUndo.disabled = total === 0;
+    this.$btnUndo.disabled = this.undoStack.length === 0;
 
     // Оповестить остальные модули об изменении счётчиков
     document.dispatchEvent(new CustomEvent('counter:changed', {

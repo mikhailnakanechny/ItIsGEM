@@ -1,16 +1,28 @@
 /* ============================================
-   detector.js — Авто-распознавание камней (OpenCV.js)
-   
-   Алгоритм:
-   1. HSV-маска цветных камней (красные, синие, зелёные, жёлтые, фиолетовые)
-   2. HoughCircles на бинарной маске (круги ищутся по краям масок)
-   3. Радиусы масштабируются от размера изображения
+   detector.js — Адаптивное авто-распознавание камней (OpenCV.js)
+
+   Пайплайн (Background-Delta + Distance Transform + Local Maxima):
+   1. Уменьшение изображения (max сторона ≤ 1024 px)
+   2. Калибровка фона: медиана LAB по сетке точек (лоток/бумага)
+   3. ΔE от фона в LAB → порог Otsu (min 18) → морфология open/close
+   4. Distance Transform → локальные максимумы (пики) = центры камней
+   5. Классификация по хроме: color / clear
+   6. Все cv.Mat удаляются в try/finally (нет утечек wasm-памяти)
    ============================================ */
 
 const Detector = {
   ready: false,
   _loading: false,
   _loadPromise: null,
+
+  // Работаем с изображением не больше этой стороны
+  MAX_SIDE: 1024,
+
+  // Пороги классификации (хрома в LAB: a-128, b-128)
+  CHROMA_COLOR: 22,
+
+  // Минимальный порог ΔE (иначе пустой лоток даёт шум)
+  MIN_DELTA: 18,
 
   /**
    * Загрузить OpenCV.js (один раз).
@@ -45,8 +57,6 @@ const Detector = {
       const poll = () => {
         if (settled) return;
         if (typeof cv !== 'undefined' && cv.Mat) { clearTimeout(timer); finish(true); return; }
-        // В некоторых билдах onRuntimeInitialized — функция-колбэк.
-        // Ставим один раз; если runtime уже готов, Mat появится на следующем тике.
         if (typeof cv !== 'undefined' && typeof cv.onRuntimeInitialized === 'function' && !cv._dshHooked) {
           cv._dshHooked = true;
           const prev = cv.onRuntimeInitialized;
@@ -56,7 +66,6 @@ const Detector = {
       };
 
       if (typeof cv !== 'undefined') {
-        // скрипт уже мог быть загружен ранее (например, после этой ошибки/оффлайн-кеша)
         poll();
         return;
       }
@@ -76,9 +85,19 @@ const Detector = {
    * @param {HTMLImageElement|HTMLCanvasElement} src — источник изображения
    * @param {number} imgW — ширина фото
    * @param {number} imgH — высота фото
-   * @returns {{fx:number, fy:number, type:'clear'|'color'}[]}
+   * @param {object} [opts]
+   * @param {number} [opts.sizeDiv] — размер камня: делитель min(W,H) (220 XS / 150 S / 100 M / 65 L)
+   * @returns {{fx:number, fy:number, fr:number, type:'clear'|'color'}[]}
    */
-  detect(src, imgW, imgH) {
+  detect(src, imgW, imgH, opts) {
+    opts = opts || {};
+    const sizeDiv = opts.sizeDiv || 100;
+
+    // 1. Уменьшение изображения до MAX_SIDE (по большей стороне)
+    const scale = Math.min(1, this.MAX_SIDE / Math.max(imgW, imgH));
+    const procW = Math.max(1, Math.round(imgW * scale));
+    const procH = Math.max(1, Math.round(imgH * scale));
+
     const canvas = document.createElement('canvas');
     canvas.width = imgW;
     canvas.height = imgH;
@@ -86,98 +105,206 @@ const Detector = {
     ctx.drawImage(src, 0, 0, imgW, imgH);
     const imageData = ctx.getImageData(0, 0, imgW, imgH);
 
-    const srcMat = cv.matFromImageData(imageData);
-    const rgb = new cv.Mat();
-    cv.cvtColor(srcMat, rgb, cv.COLOR_RGBA2RGB);
-    const hsv = new cv.Mat();
-    cv.cvtColor(rgb, hsv, cv.COLOR_RGB2HSV);
+    // Все Mat объявляем снаружи, чтобы удалить в finally
+    let srcMat = null, rgb = null, lab = null, planes = null;
+    let chanL = null, chana = null, chanb = null;
+    let buf = null, dL = null, da = null, db = null, m1 = null, mag = null;
+    let de8 = null, blur = null, bin = null, opened = null, mask = null;
+    let dist = null, dil = null, peaks = null, kOpen = null, kDist = null;
+    let hsv = null, hsvPlanes = null;
 
-    // Радиусы камней масштабируются от размера фото.
-    // На фото 1280x960 камни ~4-8 px радиус (диаметр 8-16 px).
-    const S = Math.min(imgW, imgH);
-    const minR = Math.max(2, Math.round(S / 320));   // 3 px на 960
-    const maxR = Math.max(6, Math.round(S / 80));    // 12 px на 960
-    const minDist = Math.round(S / 160);              // 6 px на 960
+    try {
+      // Исходный Mat → уменьшаем до рабочего размера
+      srcMat = cv.matFromImageData(imageData);
+      buf = new cv.Mat();
+      cv.resize(srcMat, buf, new cv.Size(procW, procH), 0, 0, cv.INTER_AREA);
 
-    // Цветовые диапазоны HSV (OpenCV: H 0-179, S/V 0-255)
-    // vMin отсекает тёмные поверхности (дерево, стол) — камни яркие.
-    // Для красного порог выше: дерево имеет тот же оттенок, но темнее.
-    const COLOR_RANGES = [
-      { name: 'red',      ranges: [[0, 10], [170, 180]], sMin: 120, vMin: 100 },
-      { name: 'blue',     ranges: [[90, 115]],           sMin: 120, vMin: 100 },
-      { name: 'green',    ranges: [[40, 85]],            sMin: 110, vMin: 60 },
-      { name: 'purple',   ranges: [[120, 155]],          sMin: 110, vMin: 60 },
-    ];
+      rgb = new cv.Mat();
+      cv.cvtColor(buf, rgb, cv.COLOR_RGBA2RGB);
+      lab = new cv.Mat();
+      cv.cvtColor(rgb, lab, cv.COLOR_RGB2Lab);
 
-    const marks = [];
+      planes = new cv.MatVector();
+      cv.split(lab, planes);
+      chanL = planes.get(0);
+      chana = planes.get(1);
+      chanb = planes.get(2);
 
-    for (const clr of COLOR_RANGES) {
-      const mask = this._colorMask(hsv, imgW, imgH, clr.ranges, clr.sMin, clr.vMin);
+      // 2. Фон: медиана LAB по сетке точек (устойчиво к углам-столу/тени)
+      const bg = this._background(lab, procW, procH);
 
-      const circles = new cv.Mat();
-      cv.HoughCircles(mask, circles, cv.HOUGH_GRADIENT, 1, minDist, 80, 7, minR, maxR);
+      // 3. ΔE от фона: sqrt(dL² + da² + db²)
+      dL = this._absDiff(chanL, bg.L);
+      da = this._absDiff(chana, bg.a);
+      db = this._absDiff(chanb, bg.b);
 
-      for (let i = 0; i < circles.cols; i++) {
-        const x = circles.data32F[i * 3];
-        const y = circles.data32F[i * 3 + 1];
-        const rad = circles.data32F[i * 3 + 2];
-        marks.push({ fx: x / imgW, fy: y / imgH, type: 'color', r: rad });
+      m1 = new cv.Mat();
+      cv.magnitude(dL, da, m1);
+      mag = new cv.Mat();
+      cv.magnitude(m1, db, mag);
+
+      // ΔE (float, 0..~440) → 8U (clamp 255)
+      de8 = new cv.Mat();
+      mag.convertTo(de8, cv.CV_8U);
+
+      // Лёгкое размытие для подавления шума сенсора
+      blur = new cv.Mat();
+      cv.GaussianBlur(de8, blur, new cv.Size(3, 3), 0);
+
+      // Порог Otsu, но не ниже MIN_DELTA.
+      // (cv.threshold в этой сборке возвращает int; при ошибке — ноль.)
+      bin = new cv.Mat();
+      const otsu = cv.threshold(blur, bin, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
+      let thr = Math.max(this.MIN_DELTA, (typeof otsu === 'number' && isFinite(otsu) && otsu > 0) ? otsu : this.MIN_DELTA);
+      if (opts.forceThr) thr = opts.forceThr;
+      if (!(typeof otsu === 'number' && isFinite(otsu) && otsu >= thr) || opts.forceThr) {
+        cv.threshold(blur, bin, thr, 255, cv.THRESH_BINARY);
       }
-      circles.delete();
-      mask.delete();
+      this._lastThreshold = thr;
+
+      // Морфология: open(3x3) убирает пыль, close(3x3) заливает блики
+      kOpen = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(3, 3));
+      opened = new cv.Mat();
+      cv.morphologyEx(bin, opened, cv.MORPH_OPEN, kOpen);
+      mask = new cv.Mat();
+      cv.morphologyEx(opened, mask, cv.MORPH_CLOSE, kOpen);
+
+      // Край кадра (лоток/стол/тень) — не камни. Обнуляем полосу у рамки,
+      // иначе край даёт «огромные» круги через Distance Transform.
+      const bw = Math.max(4, Math.round(Math.min(procW, procH) * 0.03));
+      for (let y = 0; y < procH; y++) {
+        const row = y * procW;
+        if (y < bw || y >= procH - bw) {
+          for (let x = 0; x < procW; x++) mask.data[row + x] = 0;
+        } else {
+          for (let x = 0; x < bw; x++) mask.data[row + x] = 0;
+          for (let x = procW - bw; x < procW; x++) mask.data[row + x] = 0;
+        }
+      }
+
+      // 4. Distance Transform → локальные максимумы
+      dist = new cv.Mat();
+      cv.distanceTransform(mask, dist, cv.DIST_L2, 5);
+
+      // minDist — диаметр камня в пикселях рабочего изображения.
+      // sizeDiv: 220 XS / 150 S / 100 M / 65 L.
+      // Пол 2 px — чтобы слайдер «XS» не проваливался в 1 px.
+      const minDist = Math.max(2, Math.round(Math.min(procW, procH) / sizeDiv));
+      const minRadius = minDist * (this._ratio || 0.38);
+      // Камень не может быть больше ~1/6 кадра: такие «круги» — это
+      // край лотка/стола/тень, попавшие в маску.
+      const maxRadius = Math.min(procW, procH) / 25;
+
+      kDist = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(minDist, minDist));
+      dil = new cv.Mat();
+      cv.dilate(dist, dil, kDist);
+
+      // Пики: dist == dil и dist >= minRadius
+      peaks = new cv.Mat();
+      cv.compare(dist, dil, peaks, cv.CMP_EQ);
+
+      const d = dist.data32F;
+      const p = peaks.data;
+      const W = procW;
+
+      // 5. HSV для классификации (насыщенность)
+      hsv = new cv.Mat();
+      cv.cvtColor(rgb, hsv, cv.COLOR_RGB2HSV);
+      hsvPlanes = new cv.MatVector();
+      cv.split(hsv, hsvPlanes);
+      const satCh = hsvPlanes.get(1); // S, 0..255
+
+      const lCh = chanL, aCh = chana, bCh = chanb;
+
+      const marks = [];
+      for (let y = 0; y < procH; y++) {
+        for (let x = 0; x < W; x++) {
+          const idx = y * W + x;
+          if (p[idx] === 0) continue;
+          const r = d[idx];
+          if (r < minRadius) continue;
+          if (r > maxRadius) continue;
+
+          // 5. Классификация: хрома (a-128, b-128) и S
+          const chroma = Math.sqrt((aCh.data[idx] - 128) ** 2 + (bCh.data[idx] - 128) ** 2);
+          const sat = satCh.data[idx];
+          const type = (chroma > this.CHROMA_COLOR || sat > 45) ? 'color' : 'clear';
+
+          marks.push({
+            fx: x / W,
+            fy: y / procH,
+            fr: r / Math.min(W, procH),
+            type: type,
+          });
+        }
+      }
+
+      // satCh живёт в hsvPlanes — удалится через hsvPlanes.delete()
+      return marks;
+    } finally {
+      // 6. Освобождение памяти (всё, что создали)
+      const del = (m) => { try { if (m) m.delete(); } catch (e) {} };
+      del(peaks); del(kDist); del(dil); del(dist); del(mask); del(kOpen); del(opened);
+      del(bin); del(blur); del(de8); del(mag); del(m1); del(dL); del(da); del(db);
+      try { if (hsvPlanes) hsvPlanes.delete(); } catch (e) {}
+      del(hsv); del(chanb); del(chana); del(chanL); del(planes);
+      del(lab); del(rgb); del(buf); del(srcMat);
     }
-
-    // Бесцветные (прозрачные) камни детектируются плохо по цвету.
-    // Пока оставляем ручной режим для них. Можно добавить позже по бликам.
-
-    srcMat.delete();
-    rgb.delete();
-    hsv.delete();
-
-    // Убрать дубликаты: если две метки ближе minDist -> оставить одну
-    return this._dedupe(marks, minDist, imgW, imgH);
   },
 
   /**
-   * Построить бинарную маску по HSV-диапазонам.
-   * Несколько диапазонов (например, красный = 0-10 и 170-180) объединяются.
-   * Граничные Scalar-Mat'ы (размер с изображение!) удаляются сразу после inRange —
-   * иначе на каждом вызове утекает несколько мегабайт wasm-памяти.
+   * Оценка цвета фона: медиана LAB по сетке точек изображения.
+   * Углы кадра могут быть НЕ фоном (стол, тень, руки) — поэтому берём
+   * равномерную сетку и медиану (устойчив к камням, занимающим <50% площади).
+   * Дополнительно для тонких случаев: если медиана почти совпадает со
+   * средним по краям — фон ровный, подходит.
+   * @returns {{L:number, a:number, b:number}}
    */
-  _colorMask(hsv, W, H, ranges, sMin, vMin) {
-    const oneRange = (lo, hi) => {
-      const m = new cv.Mat();
-      const low = new cv.Mat(H, W, cv.CV_8UC3, new cv.Scalar(lo, sMin, vMin));
-      const high = new cv.Mat(H, W, cv.CV_8UC3, new cv.Scalar(hi, 255, 255));
-      cv.inRange(hsv, low, high, m);
-      low.delete();
-      high.delete();
-      return m;
-    };
-
-    let mask = oneRange(ranges[0][0], ranges[0][1]);
-    for (let i = 1; i < ranges.length; i++) {
-      const m = oneRange(ranges[i][0], ranges[i][1]);
-      const merged = new cv.Mat();
-      cv.add(mask, m, merged);
-      m.delete();
-      mask.delete();
-      mask = merged;
+  _background(lab, W, H) {
+    const Ls = [], As = [], Bs = [];
+    const gx = 12, gy = 10;
+    for (let i = 0; i < gx; i++) {
+      for (let j = 0; j < gy; j++) {
+        const x = Math.min(W - 2, Math.max(1, Math.round((i + 0.5) * W / gx)));
+        const y = Math.min(H - 2, Math.max(1, Math.round((j + 0.5) * H / gy)));
+        const idx = (y * W + x) * 3;
+        Ls.push(lab.data[idx]);
+        As.push(lab.data[idx + 1]);
+        Bs.push(lab.data[idx + 2]);
+      }
     }
-    return mask;
+    const med = (arr) => {
+      arr.sort((a, b) => a - b);
+      return arr[Math.floor(arr.length / 2)];
+    };
+    return { L: med(Ls), a: med(As), b: med(Bs) };
+  },
+
+  /** |chan - v| в float (для ΔE); Mat 8U → возвращает CV_32F */
+  _absDiff(chan, v) {
+    const bg = new cv.Mat(chan.rows, chan.cols, cv.CV_8UC1, new cv.Scalar(v));
+    const d = new cv.Mat();
+    try {
+      cv.absdiff(chan, bg, d);
+      const f = new cv.Mat();
+      d.convertTo(f, cv.CV_32F);
+      return f;
+    } finally {
+      bg.delete();
+      d.delete();
+    }
   },
 
   /**
    * Убрать дубликаты меток, находящиеся ближе minDistPx.
-   * (один камень может попасть сразу в несколько цветовых диапазонов)
-   * Координаты меток — доли 0..1, поэтому расстояние считается в пикселях.
+   * Координаты — доли 0..1, поэтому расстояние считается в пикселях.
    * dy масштабируется по высоте — иначе на неквадратном фото
    * дистанция по вертикали была бы искажена.
    */
   _dedupe(marks, minDistPx, imgW, imgH) {
     const out = [];
     const minSq = minDistPx * minDistPx;
-    const H = imgH || imgW; // обратная совместимость: если высота не передана
+    const H = imgH || imgW;
     for (const m of marks) {
       let dup = false;
       for (const o of out) {
