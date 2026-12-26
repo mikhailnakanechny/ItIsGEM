@@ -5,6 +5,8 @@
 [![PWA](https://img.shields.io/badge/PWA-ready-7c5cff?logo=googlechrome)](https://mikhailnakanechny.github.io/ItIsGEM/)
 [![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-live-222)](https://mikhailnakanechny.github.io/ItIsGEM/)
 
+📖 **Russian version:** [docs/README.ru.md](docs/README.ru.md) · [docs/ARCHITECTURE.ru.md](docs/ARCHITECTURE.ru.md)
+
 ---
 
 ## How to use

@@ -3,6 +3,8 @@
 > This file mirrors the original planning notes. The full, current
 > architecture and roadmap live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 > User-facing docs: [README.md](README.md).
+>
+> 📖 **Russian version:** [docs/ARCHITECTURE.ru.md](docs/ARCHITECTURE.ru.md) · [docs/README.ru.md](docs/README.ru.md)
 
 ## Concept
 

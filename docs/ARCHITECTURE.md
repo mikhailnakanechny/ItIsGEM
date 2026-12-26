@@ -1,5 +1,7 @@
 # ItIsGEM — Architecture
 
+📖 **Russian version:** [ARCHITECTURE.ru.md](ARCHITECTURE.ru.md) · [README.ru.md](README.ru.md)
+
 ## Concept
 
 A **PWA** to count gemstones from a phone photo.

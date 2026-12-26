@@ -27,10 +27,20 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@v4
 
+      # Upload the app only: docs (README/PLAN/docs/.md) stay in the repo
+      # and are not published with the app. Tests are published so the
+      # live test pages keep working.
+      - name: Prepare site
+        run: |
+          mkdir -p site
+          cp -r index.html manifest.json sw.js favicon.ico .nojekyll css js assets site/
+          cp -r tests site/
+          ls -la site
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: site
 
       - name: Deploy
         id: deploy
