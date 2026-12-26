@@ -479,3 +479,20 @@ body {
   font-size: 0.8rem;
 }
 .action-btn.ruler-clear.hidden { display: none; }
+
+/* ---- Version badge (top-left under the title) ---- */
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.version {
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--text-dim);
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
