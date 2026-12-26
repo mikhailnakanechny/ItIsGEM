@@ -7,7 +7,7 @@ const Counter = {
   currentMode: 'clear', // 'clear' | 'color'
 
   // Массив всех поставленных меток
-  // Каждая метка: { x, y, type: 'clear'|'color' }
+  // Каждая метка: { fx, fy, type: 'clear'|'color' }  — доли фото 0..1
   marks: [],
 
   /* ---------- DOM refs ---------- */
@@ -43,9 +43,9 @@ const Counter = {
     this.$btnColorMode.classList.toggle('color-active', mode === 'color');
   },
 
-  /** Добавить метку */
-  addMark(x, y) {
-    this.marks.push({ x, y, type: this.currentMode });
+  /** Добавить метку (fx, fy — доли фото 0..1) */
+  addMark(fx, fy) {
+    this.marks.push({ fx, fy, type: this.currentMode });
     this._updateUI();
     this.hideEmptyState();
   },

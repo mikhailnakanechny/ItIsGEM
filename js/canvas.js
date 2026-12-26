@@ -44,8 +44,7 @@ const Canvas = {
     this.photoImg = img;
     this.photoW = w;
     this.photoH = h;
-    this._resize();
-    this.redraw();
+    this._resize(); // _resize() вызывает redraw() внутри
   },
 
   /* ---------- Перерисовка ---------- */
@@ -100,10 +99,17 @@ const Canvas = {
     if (!this.photoImg) return; // нет фото — некуда ставить метки
 
     const rect = this.canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const cx = e.clientX - rect.left;
+    const cy = e.clientY - rect.top;
 
-    Counter.addMark(x, y); // → вызовет counter:changed → redraw()
+    // Конвертировать координаты канваса → доли фото (0..1)
+    // чтобы метки не съезжали при ресайзе / повороте
+    const imgX = (cx - this.offsetX) / this.scaleX;
+    const imgY = (cy - this.offsetY) / this.scaleY;
+    const fx = imgX / this.photoW;
+    const fy = imgY / this.photoH;
+
+    Counter.addMark(fx, fy); // → counter:changed → redraw()
 
     // Haptic feedback (если доступен)
     if (navigator.vibrate) {
@@ -113,24 +119,28 @@ const Canvas = {
 
   /** Нарисовать одну метку */
   _drawMark(mark, idx) {
+    // Конвертировать доли фото → координаты канваса
+    const x = mark.fx * this.photoW * this.scaleX + this.offsetX;
+    const y = mark.fy * this.photoH * this.scaleY + this.offsetY;
+
     const r = 20;
     const glow = 30;
     const color = mark.type === 'clear' ? '#4fc3f7' : '#ff6e9f';
 
     // Свечение
-    const glowGrad = this.ctx.createRadialGradient(mark.x, mark.y, r * 0.5, mark.x, mark.y, glow);
+    const glowGrad = this.ctx.createRadialGradient(x, y, r * 0.5, x, y, glow);
     glowGrad.addColorStop(0, color + '66');
     glowGrad.addColorStop(1, 'transparent');
     this.ctx.fillStyle = glowGrad;
     this.ctx.beginPath();
-    this.ctx.arc(mark.x, mark.y, glow, 0, Math.PI * 2);
+    this.ctx.arc(x, y, glow, 0, Math.PI * 2);
     this.ctx.fill();
 
     // Кружок
     this.ctx.strokeStyle = color;
     this.ctx.lineWidth = 3;
     this.ctx.beginPath();
-    this.ctx.arc(mark.x, mark.y, r, 0, Math.PI * 2);
+    this.ctx.arc(x, y, r, 0, Math.PI * 2);
     this.ctx.stroke();
 
     // Номер
@@ -139,6 +149,6 @@ const Canvas = {
     this.ctx.font = 'bold 11px -apple-system, sans-serif';
     this.ctx.textAlign = 'center';
     this.ctx.textBaseline = 'middle';
-    this.ctx.fillText(num, mark.x, mark.y);
+    this.ctx.fillText(num, x, y);
   },
 };

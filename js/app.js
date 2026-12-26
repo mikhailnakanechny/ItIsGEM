@@ -2,16 +2,6 @@
    app.js — Точка входа ItIsGEM
    ============================================ */
 
-const Toast = {
-  show(msg) {
-    const el = document.createElement('div');
-    el.className = 'toast';
-    el.textContent = msg;
-    document.body.appendChild(el);
-    setTimeout(() => el.remove(), 2000);
-  },
-};
-
 const App = {
   init() {
     // Инициализация модулей
@@ -23,8 +13,7 @@ const App = {
     document.getElementById('btn-reset').addEventListener('click', () => {
       if (!Counter.hasMarks()) return;
       if (!confirm('Сбросить все метки?')) return;
-      Counter.reset();
-      Canvas.redraw();
+      Counter.reset(); // → counter:changed → Canvas.redraw()
       Toast.show('🧹 Сброшено');
     });
 

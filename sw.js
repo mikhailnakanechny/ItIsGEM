@@ -10,6 +10,7 @@ const ASSETS = [
   'favicon.ico',
   'css/style.css',
   'js/storage.js',
+  'js/toast.js',
   'js/counter.js',
   'js/camera.js',
   'js/canvas.js',
