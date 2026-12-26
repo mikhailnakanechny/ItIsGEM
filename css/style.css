@@ -257,6 +257,27 @@ body {
   pointer-events: none;
 }
 
+.action-btn.auto-btn {
+  background: linear-gradient(135deg, #ff6d00, #ff9100);
+  color: #000;
+  font-weight: 700;
+  font-size: 0.85rem;
+  letter-spacing: 0.3px;
+  box-shadow: 0 0 16px rgba(255,109,0,0.45);
+}
+.action-btn.auto-btn:active { transform: scale(0.96); }
+.action-btn.auto-btn:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+.action-btn.auto-btn.loading {
+  animation: pulse 1s infinite;
+}
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
 /* ---- Modal ---- */
 .modal {
   position: fixed;

@@ -28,6 +28,11 @@ const App = {
       Toast.show(`📊 Итого: ◇${c.clear} бесцветных + ◆${c.color} цветных = Σ${c.total}`);
     });
 
+    // Кнопка «Авто» — OpenCV.js распознавание
+    document.getElementById('btn-auto').addEventListener('click', () => {
+      this._runAutoDetect();
+    });
+
     document.getElementById('btn-history').addEventListener('click', () => {
       this._openHistory();
     });
@@ -93,6 +98,44 @@ const App = {
         </div>
       </div>
     `).join('');
+  },
+
+  /* ---------- Авто-распознавание ---------- */
+  async _runAutoDetect() {
+    if (!Camera.hasPhoto) {
+      Toast.show('⚠️ Сначала сделайте снимок');
+      return;
+    }
+
+    const btn = document.getElementById('btn-auto');
+    btn.disabled = true;
+    btn.classList.add('loading');
+    btn.textContent = '⏳ Идёт поиск...';
+
+    try {
+      await Detector.init();
+      const img = document.getElementById('photo-img');
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
+      const marks = Detector.detect(img, w, h);
+
+      // Заменить ручные метки авто-найденными
+      Counter.reset();
+      marks.forEach(m => {
+        Counter.currentMode = m.type;
+        Counter.addMark(m.fx, m.fy);
+      });
+
+      const c = Counter.getCounts();
+      Toast.show(`🤖 Найдено: ◇${c.clear} бесцветных + ◆${c.color} цветных = Σ${c.total}`);
+    } catch (err) {
+      console.error('Auto detect error:', err);
+      Toast.show('⚠️ Не удалось загрузить OpenCV. Попробуйте позже.');
+    } finally {
+      btn.disabled = false;
+      btn.classList.remove('loading');
+      btn.textContent = '🤖 Авто';
+    }
   },
 
   /* ---------- Сохранение ---------- */

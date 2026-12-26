@@ -65,6 +65,7 @@
       </div>
       <div class="actions">
         <button id="btn-calc" class="action-btn calc-btn" title="Подвести итог">📊 Подсчёт</button>
+        <button id="btn-auto" class="action-btn auto-btn" title="Авто-распознавание">🤖 Авто</button>
         <button id="btn-undo" class="action-btn" title="Отмена" disabled>↩ Отмена</button>
         <button id="btn-reset" class="action-btn danger" title="Сброс">🗑 Сброс</button>
         <button id="btn-save-test" class="action-btn primary" style="background:#00c853;box-shadow:0 0 16px rgba(0,200,83,0.4);">💾 Сохранить</button>
@@ -77,6 +78,7 @@
   <script src="../js/storage.js"></script>
   <script src="../js/toast.js"></script>
   <script src="../js/counter.js"></script>
+  <script src="../js/detector.js"></script>
   <script src="../js/canvas.js"></script>
   <script>
     /* ============================================
@@ -102,6 +104,10 @@
           if (c.total === 0) { Toast.show('⚠️ Нет отмеченных камней'); return; }
           Storage.save(c);
           Toast.show(`📊 Итого: ◇${c.clear} бесцветных + ◆${c.color} цветных = Σ${c.total}`);
+        });
+
+        document.getElementById('btn-auto').addEventListener('click', () => {
+          this._runAutoDetect();
         });
 
         document.getElementById('btn-save-test').addEventListener('click', () => {
@@ -144,6 +150,42 @@
         
         console.log(`📸 Тестовое фото загружено: ${w}×${h}`);
         Toast.show(`📸 Фото загружено: ${w}×${h}`);
+      },
+
+      async _runAutoDetect() {
+        if (!Canvas.photoImg) {
+          Toast.show('⚠️ Фото ещё не загружено');
+          return;
+        }
+
+        const btn = document.getElementById('btn-auto');
+        btn.disabled = true;
+        btn.classList.add('loading');
+        btn.textContent = '⏳ Идёт поиск...';
+
+        try {
+          await Detector.init();
+          const img = Canvas.photoImg;
+          const w = Canvas.photoW;
+          const h = Canvas.photoH;
+          const marks = Detector.detect(img, w, h);
+
+          Counter.reset();
+          marks.forEach(m => {
+            Counter.currentMode = m.type;
+            Counter.addMark(m.fx, m.fy);
+          });
+
+          const c = Counter.getCounts();
+          Toast.show(`🤖 Найдено: ◇${c.clear} бесцветных + ◆${c.color} цветных = Σ${c.total}`);
+        } catch (err) {
+          console.error('Auto detect error:', err);
+          Toast.show('⚠️ Не удалось загрузить OpenCV. Попробуйте позже.');
+        } finally {
+          btn.disabled = false;
+          btn.classList.remove('loading');
+          btn.textContent = '🤖 Авто';
+        }
       },
     };
 

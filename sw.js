@@ -12,6 +12,7 @@ const ASSETS = [
   'js/storage.js',
   'js/toast.js',
   'js/counter.js',
+  'js/detector.js',
   'js/camera.js',
   'js/canvas.js',
   'js/app.js',

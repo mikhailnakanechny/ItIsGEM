@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Detector test</title>
+<style>body{margin:0;font-family:monospace;background:#fff} #out{white-space:pre-wrap;padding:8px;font-size:14px}</style>
+</head>
+<body>
+<pre id="out">running...</pre>
+<script src="../../js/detector.js"></script>
+<script>
+(async function () {
+  const out = document.getElementById('out');
+  const lines = [];
+  function log(s) { lines.push(s); out.textContent = lines.join('\n'); out.setAttribute('data-res', lines.join(' | ')); }
+  try {
+    log('Detector: ' + typeof Detector);
+    await Detector.init();
+    log('cv ready: ' + Detector.ready);
+    const img = new Image();
+    img.src = '../telegram-cloud-photo-size-2-5296576196990675114-y.jpg';
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
+    log('img ' + img.naturalWidth + 'x' + img.naturalHeight);
+    const t0 = performance.now();
+    const marks = Detector.detect(img, img.naturalWidth, img.naturalHeight);
+    log('marks=' + marks.length + ' ms=' + Math.round(performance.now() - t0));
+    const color = marks.filter(m => m.type === 'color').length;
+    const clear = marks.filter(m => m.type === 'clear').length;
+    log('color=' + color + ' clear=' + clear);
+    // draw overlay
+    const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+    const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0);
+    ctx.strokeStyle = '#0f0'; ctx.lineWidth = 2;
+    for (const m of marks) { ctx.beginPath(); ctx.arc(m.fx*c.width, m.fy*c.height, 5, 0, Math.PI*2); ctx.stroke(); }
+    document.body.appendChild(c);
+    const crop = document.createElement('canvas'); crop.width = 600; crop.height = 420;
+    crop.getContext('2d').drawImage(c, 150, 280, 220, 154, 0, 0, 600, 420);
+    document.body.appendChild(crop);
+    const crop2 = document.createElement('canvas'); crop2.width = 600; crop2.height = 420;
+    crop2.getContext('2d').drawImage(c, 600, 150, 220, 154, 0, 0, 600, 420);
+    document.body.appendChild(crop2);
+  } catch (e) {
+    log('ERR ' + (e && e.stack ? e.stack : e));
+  }
+})();
+</script>
+</body>
+</html>
