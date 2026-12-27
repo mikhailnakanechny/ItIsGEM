@@ -50,10 +50,10 @@
 | Marking | Canvas 2D — taps, circles, export |
 | Computer vision | **OpenCV.js 4.8** (wasm): LAB ΔE background mask + distance transform + local maxima |
 | Storage | LocalStorage (measurement history, up to 100 entries) |
-| PWA | `manifest.json` + Service Worker + icons |
+| PWA | `manifest.json` + Service Worker (`itisgem-v<version>` cache, auto-update) + icons |
 | Hosting | GitHub Pages (HTTPS) |
-| CI/CD | GitHub Actions (`deploy.yml`) — push to `main` auto-deploys |
-| Tests | 19 pages in `tests/detect/` — 434 assertions |
+| CI/CD | GitHub Actions (`deploy.yml`) — push to `main` auto-deploys; stamps `v0.0NN` in `index.html` and the SW cache name `itisgem-v0.0NN` |
+| Tests | 20 pages in `tests/detect/` — 443 assertions |
 | Version | shown in the header as `v0.0NN` (commit count) |
 
 ---

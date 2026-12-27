@@ -192,9 +192,51 @@ const App = {
     Camera.start();
 
     // Регистрация Service Worker
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('sw.js').catch(() => {});
-    }
+    this._setupServiceWorker();
+  },
+
+  /**
+   * Service Worker: регистрация + авто-обновление.
+   *  • updateViaCache: 'none' — GitHub Pages отдаёт sw.js с Cache-Control
+   *    max-age=600; без этого браузер до 10 минут не проверяет новый sw.js.
+   *  • controllerchange — новый SW активировался (skipWaiting + clients.claim);
+   *    перезагружаем страницу ОДИН раз (guard в sessionStorage), чтобы
+   *    пользователь сразу видел новую версию, а не смесь старого HTML и
+   *    нового JS.
+   *  • Первичная установка (контроллера ещё не было) — НЕ reload: событие
+   *    срабатывает и после clients.claim().
+   */
+  _setupServiceWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        try { setInterval(() => reg.update().catch(() => {}), 60 * 60 * 1000); } catch (e) {}
+      })
+      .catch(() => {});
+
+    // Первый заход: контроллера ещё нет. controllerchange сработает после
+    // clients.claim() — это НЕ обновление, страницу перезагружать не нужно.
+    // Запоминаем, был ли контроллер до события.
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      let done = false;
+      try { done = sessionStorage.getItem('itisgem_sw_reloaded') === '1'; } catch (e) {}
+      if (!this._swShouldReload(hadController, done)) return;
+      try { sessionStorage.setItem('itisgem_sw_reloaded', '1'); } catch (e) {}
+      if (typeof Toast !== 'undefined') Toast.show('🔄 Обновлено — перезагрузка…');
+      setTimeout(() => location.reload(), 600);
+    });
+  },
+
+  /**
+   * Нужно ли перезагрузить страницу при controllerchange.
+   * Вынесено для теста (tests/detect/sw-update.html).
+   * @param {boolean} hadController — контроллер был до события (не первый заход)
+   * @param {boolean} alreadyReloaded — в этой сессии уже перезагружались
+   * @returns {boolean}
+   */
+  _swShouldReload(hadController, alreadyReloaded) {
+    return !!hadController && !alreadyReloaded;
   },
 
   /* ---------- История ---------- */

@@ -41,7 +41,12 @@ jobs:
           N=$(git rev-list --count HEAD)
           VERSION=$(printf "v0.0%02d" "$N")
           perl -0pi -e "s/(id=\"app-version\"[^>]*>)v[0-9.]+(\s*<)/\${1}$VERSION\${2}/" index.html
+          # Имя кеша Service Worker тоже привязано к версии: иначе забытый бамп
+          # CACHE в sw.js оставит возвращающихся пользователей на старом JS
+          # (стратегия cache-first). Любой деплой = новая версия кеша.
+          perl -pi -e "s/(const CACHE = ')itisgem-v[0-9.]+(')/\${1}itisgem-$VERSION\${2}/" sw.js
           echo "version: $VERSION"
+          echo "sw cache: $(grep -o "const CACHE = '[^']*'" sw.js | head -1)"
           mkdir -p site
           cp -r index.html manifest.json sw.js favicon.ico .nojekyll css js assets site/
           cp -r tests site/

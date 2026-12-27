@@ -51,7 +51,7 @@
 | PWA | `manifest.json` + Service Worker + иконки |
 | Хостинг | GitHub Pages (HTTPS) |
 | CI/CD | GitHub Actions (`deploy.yml`) — пуш в `main` → автодеплой |
-| Тесты | 19 страниц в `tests/detect/` — 434 проверки |
+| Тесты | 20 страниц в `tests/detect/` — 443 проверки |
 
 ---
 
