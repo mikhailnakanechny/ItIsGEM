@@ -38,6 +38,10 @@
     // wood-table artifacts (was 610 incl. ~432 false peaks on wood edges).
     eq('sample count in 160..200', marks.length >= 160 && marks.length <= 200, true);
     eq('both types present (color)', color > 0, true);
+    // «clear» на photo-примере — это 4 остаточные метки на глянцевом дереве
+    // (настоящих бесцветных камней в фикстурах нет; классификатор проверен
+    // синтетикой в tests/detect/clear-synth.html). Ассерт держим как есть,
+    // но помним, что он опирается на эти 4 метки.
     eq('both types present (clear)', clear > 0, true);
     eq('every mark has type color|clear', marks.every(m => m.type === 'color' || m.type === 'clear'), true);
     eq('coordinates normalized 0..1 (fx)', marks.every(m => m.fx >= 0 && m.fx <= 1), true);

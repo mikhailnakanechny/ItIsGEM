@@ -156,7 +156,7 @@ Tapping empty space adds a new manual stone.
   whole photo (background stays correct) and keeps only marks inside the box
 - **🔍 Тайлы** — 2×2 overlapping tiles at native resolution for dense piles
   (500+ stones); merged with a global NMS. Opt-in; the default path is
-  unchanged, so the sample stays at 610
+  unchanged (178 on the sample, 503 via tiles)
 - Ruler is found automatically when it's a green ruler (see above)
 
 ### Camera

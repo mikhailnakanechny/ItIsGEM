@@ -40,9 +40,9 @@ const Detector = {
   // и заливается (opts.fillHoles, plan §2)
   HOLE_FRAC: 0.65,
 
-  // Веса локального фона (opts.localBg, plan §2): хрома важнее яркости
+  // Вес локальной светлоты в opts.localBg (plan §2): 0.6 — тень мягче.
+  // Хрома сравнивается с глобальным фоном без доп. веса (см. блок localBg).
   LOCAL_W_L: 0.6,
-  LOCAL_W_C: 1.4,
 
   /**
    * Загрузить OpenCV.js (один раз).
@@ -154,8 +154,8 @@ const Detector = {
     let hsv = null, hsvPlanes = null;
     // Опт-ины: локальный фон (план §2)
     let bgBlur = null, bgPlanes = null, bgL = null, bga = null, bgb = null;
-    let wL = null, wA = null, wB = null, cL = null, cA = null, cB = null;
-    let mL = null, mC = null, mLoc = null, lbM1 = null, lbMag = null;
+    let wL = null, cL = null;
+    let mL = null, mLoc = null;
     // Опт-ины: дырки / компоненты (план §2)
     let contours = null, hierarchy = null;
 
@@ -178,7 +178,6 @@ const Detector = {
 
       // 2. Фон: медиана LAB по сетке точек (устойчиво к углам-столу/тени)
       const bg = this._background(lab, procW, procH);
-      this._bgL = bg.L; // L фона — нужен фильтру тёмных краевых блобов
 
       // minDist — диаметр камня в пикселях рабочего изображения (нужен уже
       // раньше для заливки дырок / фильтра площади). Приоритет: stonePx
@@ -375,7 +374,8 @@ const Detector = {
               const l = labCC.data32S[i];
               if (l > 0 && idxOf.has(l)) edgeDark[i] = idxOf.get(l);
             }
-            // площади тёмных блобов — нужны плотностному фильтру (пиков на px)
+            // площади тёмных блобов — нужны плотностному фильтру ниже
+            // (хранятся на this, т.к. считаются раньше фильтра пиков)
             this._edgeDarkAreas = darkLabels.map(l => stCC.data32S[l * stCC.cols + cv.CC_STAT_AREA]);
           }
           labCC.delete(); stCC.delete(); ctCC.delete();
@@ -459,9 +459,6 @@ const Detector = {
           candidates.push({ x, y, r, idx });
         }
       }
-      // Тёмные краевые блобы (дерево/стол): оставляем только камне-размерные
-      // пики. fr > 1.8× медианы fr всех кандидатов — «текстурный» пик стола,
-      // отбрасываем (на sample это 337+85 ложных, реальные камни в тени — нет).
       let candArr = candidates;
       if (edgeDark) {
         // Тёмные краевые блобы — это мебель (стол/подложка/тень), а не камни.
@@ -545,8 +542,8 @@ const Detector = {
       del(peaks); del(kDist); del(dil); del(dist); del(mask); del(kOpen); del(opened);
       del(bin); del(blur); del(de8); del(mag); del(m1); del(dL); del(da); del(db);
       // опт-ины: локальный фон
-      del(mL); del(mC); del(mLoc); del(lbM1); del(lbMag);
-      del(wL); del(wA); del(wB); del(cL); del(cA); del(cB);
+      del(mL); del(mLoc);
+      del(wL); del(cL);
       del(bgL); del(bga); del(bgb);
       try { if (bgPlanes) bgPlanes.delete(); } catch (e) {}
       del(bgBlur);

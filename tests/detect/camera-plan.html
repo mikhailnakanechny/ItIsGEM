@@ -283,7 +283,7 @@
     await Detector.init();
     const W = img.naturalWidth, H = img.naturalHeight, MIN = Math.min(W, H);
 
-    // 7a. Базовая детекция без ROI/тайлов — ровно 610 (базовый счётчик)
+    // 7a. Базовая детекция без ROI/тайлов — ровно 178 (после фильтра краевых блобов)
     const base = App.detectAll(img, W, H, { sizeDiv: 100 }, null, false);
     eq('baseline full-photo count = 178', base.marks.length, 178);
     eq('baseline tiles = 1', base.tiles, 1);
@@ -310,7 +310,7 @@
 
     // 7c. Тайлы на фото-примере. Основной путь (без калибровки, sizeDiv):
     //     тайлы 2×2 в натуральном разрешении; счёт должен быть сопоставим
-    //     с базовым (610), но не равен ему — тайлы меняют масштаб обработки.
+    //     с базовым (178), но не равен ему — тайлы меняют масштаб обработки.
     const t0 = performance.now();
     const tileRes = App.detectAll(img, W, H, { sizeDiv: 100 }, null, true);
     const tileMs = Math.round(performance.now() - t0);
@@ -342,7 +342,7 @@
 
     // 7c-bis. Тайлы с калибровкой (stonePx из медианы радиусов базовой
     //     детекции — как _runAutoDetect, когда линейка есть). stonePx
-    //     сильно строже sizeDiv (ср. 610 vs 175 на полном фото), поэтому
+    //     сильно строже sizeDiv (ср. 178 vs ~50 на полном фото), поэтому
     //     и тайловый счёт меньше — но > 0 и все внутри фото.
     const frs = base.marks.map(m => m.fr).sort((a, b) => a - b);
     const medFr = frs[Math.floor(frs.length / 2)];
@@ -385,8 +385,8 @@
     eq('tiled+ROI: fewer than tiled full', tileRoi.marks.length < tileRes.marks.length, true);
     L('INFO tiled+ROI marks=' + tileRoi.marks.length);
 
-    // 7f. «Тайлы» в _runAutoDetect — строго opt-in: без флага базовые 610;
-    //     с флагом и без калибровки тайлы работают по sizeDiv (не 610).
+    // 7f. «Тайлы» в _runAutoDetect — строго opt-in: без флага базовые 178;
+    //     с флагом и без калибровки тайлы работают по sizeDiv (не 178).
     Ruler.reset();
     eq('Ruler not calibrated after reset', Ruler.isCalibrated(), false);
     App.tiled = true;
@@ -413,7 +413,7 @@
     eq('auto with ROI: all marks inside ROI', Counter.marks.every(m => m.fx >= 0.2 - 1e-6 && m.fx <= 0.8 + 1e-6 && m.fy >= 0.2 - 1e-6 && m.fy <= 0.8 + 1e-6), true);
     eq('auto with ROI: same count as detectAll(roi)', Counter.marks.length, roiRes.marks.length);
     L('INFO auto-with-ROI count=' + Counter.marks.length);
-    // без ROI — базовые 610 (после сброса ROI и кэша линейки)
+    // без ROI — базовые 178 (после сброса ROI и кэша линейки)
     Ruler.reset();
     App.roi = null; Canvas.roi = null;
     Counter.reset();

@@ -430,6 +430,9 @@ const App = {
     this.roiMode = false;
     Canvas.roiMode = false;
     this.updateRoiUI();
+    // Если вид приближали к области (zoomToRect) — вернуть вписанный вид,
+    // иначе после снятия рамки пользователь остаётся в зуме без ориентира.
+    if (Canvas.zoom > 1) Canvas.resetZoom();
     Canvas.redraw();
     if (!silent) Toast.show('✂️ Область сброшена');
   },
