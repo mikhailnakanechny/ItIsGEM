@@ -2,7 +2,7 @@
    sw.js — Service Worker (оффлайн-кеш)
    ============================================ */
 
-const CACHE = 'itisgem-v5';
+const CACHE = 'itisgem-v0.036';
 const OPENCV_CDN = 'https://docs.opencv.org/4.8.0/opencv.js';
 const OPENCV_CACHE = 'itisgem-opencv-v1';
 

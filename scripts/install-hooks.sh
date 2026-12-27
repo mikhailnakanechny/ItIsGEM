@@ -13,7 +13,7 @@ BEFORE=$(sed -n 's/.*id="app-version"[^>]*>\(v[0-9.]*\).*/\1/p' index.html 2>/de
 scripts/version.sh --stamp >/dev/null 2>&1 || exit 0
 AFTER=$(sed -n 's/.*id="app-version"[^>]*>\(v[0-9.]*\).*/\1/p' index.html 2>/dev/null | head -1 || true)
 if [ "$BEFORE" != "$AFTER" ]; then
-  git add index.html
+  git add index.html sw.js 2>/dev/null || git add index.html
   git commit --amend --no-edit --quiet
   echo "🔄 версия обновлена: $AFTER"
 fi
