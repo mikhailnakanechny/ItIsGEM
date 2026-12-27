@@ -23,6 +23,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Полная история: версия сборки = номер коммита (git rev-list --count).
+          # Глубокий клон (fetch-depth: 1 по умолчанию) давал счёт 1 → v0.001
+          # на сайте вместо реальной версии.
+          fetch-depth: 0
 
       - name: Setup Pages
         uses: actions/configure-pages@v4
