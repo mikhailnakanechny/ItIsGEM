@@ -119,6 +119,10 @@ const App = {
     if (tilesBtn) {
       tilesBtn.addEventListener('click', () => this.toggleTiles());
     }
+    const shadowsBtn = document.getElementById('btn-shadows');
+    if (shadowsBtn) {
+      shadowsBtn.addEventListener('click', () => this.toggleShadows());
+    }
 
     // Рамка ROI дорисована на канвасе → принять её и обновить кнопки
     document.addEventListener('roi:changed', (e) => {
@@ -379,6 +383,25 @@ const App = {
   // в натуральном разрешении с глобальным NMS. По умолчанию ВЫКЛ —
   // базовый путь детекции не меняется.
   tiled: false,
+
+  // Локальный фон (камни на тёмной подложке/в тени): opts.localBg.
+  // По умолчанию ВЫКЛ: на пустом кадре (стол+текстура+тень) даёт тысячи
+  // ложных меток, поэтому только ручное включение.
+  shadows: false,
+
+  /** Включить/выключить локальный фон (кнопка «🌓 Тени») */
+  toggleShadows() {
+    this.shadows = !this.shadows;
+    const btn = document.getElementById('btn-shadows');
+    if (btn) {
+      btn.classList.toggle('shadows-on', this.shadows);
+      btn.textContent = this.shadows ? '🌓 Тени вкл' : '🌓 Тени';
+    }
+    Toast.show(this.shadows
+      ? '🌓 Тени вкл: локальный фон (камни на тёмной подложке)'
+      : '🌓 Тени выкл: обычный фон');
+    return this.shadows;
+  },
 
   /** Включить/выключить тайловую детекцию (кнопка «🔍 Тайлы») */
   toggleTiles() {
@@ -652,6 +675,8 @@ const App = {
    * @returns {{marks:Array, tiles:number}}
    */
   detectAll(img, W, H, opts, roi, tiled) {
+    // «🌓 Тени»: локальный фон (камни на тёмной подложке). Только по кнопке.
+    if (this.shadows) opts = Object.assign({}, opts, { localBg: true });
     const px = roi ? this.roiToPx(roi, W, H) : null;
     if (tiled) {
       return this._detectTiled(img, W, H, opts, px);
@@ -731,6 +756,7 @@ const App = {
         } catch (e) { /* авто-поиск линейки не критичен */ }
       }
       const opts = { sizeDiv };
+      if (this.shadows) opts.localBg = true; // «🌓 Тени»
       if (calibrated) {
         opts.rulerRect = Ruler.getRulerRect(); // не считать линейку камнями
         // Авто-размер: если пользователь не задал размер камня, берём медиану

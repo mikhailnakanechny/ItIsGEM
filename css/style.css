@@ -560,3 +560,9 @@ body {
 .action-btn.roi-zoom {
   background: linear-gradient(135deg, #3f51b5, #5c6bc0);
 }
+
+/* ---- Shadows (local background) toggle ---- */
+.action-btn.shadows-btn.shadows-on {
+  background: linear-gradient(135deg, #455a64, #607d8b);
+  color: #fff;
+}

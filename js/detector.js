@@ -101,7 +101,23 @@ const Detector = {
   },
 
   /**
-   * Найти камни на фото.
+   * Распознать камни на фото (один проход; параметры — см. _detectOnce).
+   * @param {HTMLImageElement|HTMLCanvasElement|ImageData} src
+   * @param {number} imgW @param {number} imgH
+   * @param {object} [opts]
+   * @returns {{fx:number, fy:number, fr:number, type:'clear'|'color'}[]}
+   */
+  detect(src, imgW, imgH, opts) {
+    // Один проход. Автоматический повтор с localBg УБРАН: на пустом кадре
+    // (стол + текстурированная бумага + тень, камней нет) он давал 3519
+    // ложных меток (проверено). localBg остаётся ручным опт-ином.
+    // Если камни на тёмной подложке не нашлись — см. документацию:
+    // opts.localBg включается явно (кнопка «🌓 Тени» в интерфейсе).
+    return this._detectOnce(src, imgW, imgH, opts || {});
+  },
+
+  /**
+   * Параметры одного прохода детекции (см. detect).
    * @param {HTMLImageElement|HTMLCanvasElement} src — источник изображения
    * @param {number} imgW — ширина фото
    * @param {number} imgH — высота фото
@@ -112,45 +128,17 @@ const Detector = {
    *        где лежит линейка: он исключается из детекции (цифры/риски — не камни)
    * @param {number} [opts.ratio] — порог радиуса пика в долях minDist (по умолчанию 0.38)
    * @param {number} [opts.minSpacing] — ВКЛЮЧАЕТ greedy NMS (план §3): пик гасится,
-   *        если он ближе minSpacing × estRadius к уже принятому. По умолчанию ВЫКЛ:
-   *        на фото-примере 610 → 103 при 1.35 и 240 при 0.3 (см. комментарий у NMS)
-   * @param {boolean} [opts.localBg] — (план §2) вычитание локального фона:
-   *        большой GaussianBlur LAB-копии, ΔE с весом хромы 1.4 / яркости 0.6.
-   *        По умолчанию ВЫКЛ — на фото-примере даёт ~357 вместо 610.
+   *        если он ближе minSpacing × estRadius к уже принятому. По умолчанию ВЫКЛ
+   *        (на фото-примере 178 → 148 при 0.3 и 115 при 1.35).
+   * @param {boolean} [opts.localBg] — (план §2) теневой инвариант: локальная
+   *        светлота (GaussianBlur LAB, вес 0.6) + глобальная хрома. ВКЛЮЧАЕТСЯ
+   *        ТОЛЬКО ЯВНО (кнопка «🌓 Тени»): на пустом кадре localBg даёт тысячи
+   *        ложных меток, поэтому автоматического фолбэка нет.
    * @param {boolean} [opts.fillHoles] — (план §2) заливка маленьких внутренних дырок
    *        маски (RETR_CCOMP, holeArea < 0.65 × площади камня). По умолчанию ВЫКЛ.
    * @param {boolean} [opts.areaFilter] — (план §2) заменить MORPH_OPEN 3×3 на
    *        фильтр компонент по площади (< 5 px). По умолчанию ВЫКЛ.
    * @returns {{fx:number, fy:number, fr:number, type:'clear'|'color'}[]}
-   */
-  /**
-   * Распознать камни на фото.
-   * Двухпроходное поведение: если обычный проход не нашёл НИ ОДНОГО камня,
-   * пробуем ещё раз с opts.localBg (теневой инвариант: локальная L + глобальная
-   * хрома). Это чинит случай «камни лежат на тёмной подложке/столе в светлом
-   * кадре»: тёмный блок становится фоновым, а камни на нём — отдельными
-   * блобами (замер: 8 камней на тёмном блоке 120px: 0 → 12). На пустой бумаге
-   * и на тёмном блоке без камней localBg даёт 0 — ложных меток не появляется.
-   * Если камни найдены обычным проходом, второй проход не запускается
-   * (счётчики не меняются).
-   * @param {HTMLImageElement|HTMLCanvasElement|ImageData} src
-   * @param {number} imgW @param {number} imgH
-   * @param {object} [opts]
-   * @returns {{fx:number, fy:number, fr:number, type:'clear'|'color'}[]}
-   */
-  detect(src, imgW, imgH, opts) {
-    opts = opts || {};
-    const marks = this._detectOnce(src, imgW, imgH, opts);
-    if (marks.length === 0 && !opts.localBg) {
-      const retry = this._detectOnce(src, imgW, imgH, Object.assign({}, opts, { localBg: true }));
-      if (retry.length > 0) return retry;
-    }
-    return marks;
-  },
-
-  /**
-   * Один проход детекции (см. detect). Возвращает метки обычным путём либо
-   * с опт-инами из opts (localBg / fillHoles / areaFilter / minSpacing).
    */
   _detectOnce(src, imgW, imgH, opts) {
     opts = opts || {};

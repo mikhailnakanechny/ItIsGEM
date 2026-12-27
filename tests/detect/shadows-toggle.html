@@ -1,0 +1,62 @@
+<!DOCTYPE html><html><body><pre id="out">...</pre>
+<script src="../../js/storage.js"></script><script src="../../js/toast.js"></script>
+<script src="../../js/counter.js"></script><script src="../../js/canvas.js"></script>
+<script src="../../js/detector.js"></script><script src="../../js/camera.js"></script><script src="../../js/app.js"></script>
+<script>
+// Кнопка «🌓 Тени» (App.shadows → opts.localBg) и её проброс в detectAll.
+(async function () {
+  const out = document.getElementById('out');
+  let pass = 0, fail = 0;
+  const lines = [];
+  const log = (s) => { lines.push(s); out.textContent = lines.join('\n'); };
+  const eq = (n, g, e) => { const ok = JSON.stringify(g) === JSON.stringify(e); ok ? pass++ : fail++; log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' got ' + JSON.stringify(g) + ' exp ' + JSON.stringify(e))); };
+  try {
+    document.body.insertAdjacentHTML('beforeend',
+      '<div id="camera-container" style="width:600px;height:450px"><canvas id="overlay-canvas"></canvas></div>' +
+      '<div id="empty-state"></div><span id="clear-count">0</span><span id="color-count">0</span><span id="total-count">0</span>' +
+      '<button id="btn-clear-mode"></button><button id="btn-color-mode"></button><button id="btn-undo"></button>' +
+      '<button id="btn-shadows" class="action-btn shadows-btn">🌓 Тени</button>');
+    Counter.init(); Canvas.init();
+    const W = 800, H = 600;
+    // детектор должен быть готов
+    await Detector.init();
+    // 1. по умолчанию shadows выкл
+    eq('App.shadows default false', App.shadows, false);
+    // 2. тоггл меняет состояние и подпись кнопки
+    App.toggleShadows();
+    eq('toggle → shadows true', App.shadows, true);
+    eq('button label on', document.getElementById('btn-shadows').textContent, '🌓 Тени вкл');
+    eq('button class shadows-on', document.getElementById('btn-shadows').classList.contains('shadows-on'), true);
+    App.toggleShadows();
+    eq('toggle back → shadows false', App.shadows, false);
+    eq('button label off', document.getElementById('btn-shadows').textContent, '🌓 Тени');
+    // 3. detectAll пробрасывает localBg только когда shadows включён:
+    //    тёмный блок с камнями — по умолчанию 0, с shadows > 0
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#ab9073'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#2a1e14'; ctx.fillRect(0, 0, 120, 120);
+    for (let i = 0; i < 8; i++) { ctx.fillStyle = '#c22a2a'; ctx.beginPath(); ctx.arc(12 + (i % 4) * 28, 12 + Math.floor(i / 4) * 28, 6, 0, Math.PI * 2); ctx.fill(); }
+    const img = new Image(); img.src = c.toDataURL(); await new Promise(r => img.onload = r);
+    App.shadows = false;
+    const off = App.detectAll(img, W, H, { sizeDiv: 100 }, null, false);
+    App.shadows = true;
+    const on = App.detectAll(img, W, H, { sizeDiv: 100 }, null, false);
+    log('detectAll: shadow off=' + off.marks.length + ' on=' + on.marks.length);
+    eq('shadows off → 0 marks (dark block)', off.marks.length, 0);
+    eq('shadows on → finds stones (>0)', on.marks.length > 0, true);
+    // 4. обычное фото: shadows меняет счёт, но детекция не падает
+    const s = new Image(); s.src = '../telegram-cloud-photo-size-2-5296576196990675114-y.jpg';
+    await new Promise(r => s.onload = r);
+    App.shadows = false;
+    const p0 = App.detectAll(s, s.naturalWidth, s.naturalHeight, { sizeDiv: 100 }, null, false);
+    App.shadows = true;
+    const p1 = App.detectAll(s, s.naturalWidth, s.naturalHeight, { sizeDiv: 100 }, null, false);
+    log('photo: off=' + p0.marks.length + ' on=' + p1.marks.length);
+    eq('photo baseline unchanged (178)', p0.marks.length, 178);
+    eq('photo with shadows on still finds stones (>0)', p1.marks.length > 0, true);
+    App.shadows = false;
+    log('RESULT: pass=' + pass + ' fail=' + fail);
+  } catch (e) { log('ERR ' + (e && e.stack || e)); }
+})();
+</script></body></html>

@@ -53,7 +53,7 @@
 | PWA | `manifest.json` + Service Worker + icons |
 | Hosting | GitHub Pages (HTTPS) |
 | CI/CD | GitHub Actions (`deploy.yml`) — push to `main` auto-deploys |
-| Tests | 18 pages in `tests/detect/` — 426 assertions |
+| Tests | 19 pages in `tests/detect/` — 434 assertions |
 | Version | shown in the header as `v0.0NN` (commit count) |
 
 ---
@@ -131,13 +131,13 @@ the default path is unchanged):
 and red stones (there are no real clear stones in the fixture photos), also
 under each opt-in mode.
 
-**Dark surface fallback:** if the normal pass finds **no** stones, the detector
-retries once with `localBg` — this catches stones lying on a dark backing/table
-inside a bright frame (a dark block merges the stones into itself in the normal
-pass). Measured: 8 stones on a dark block → 0 → 12; empty paper and a dark block
-without stones stay at 0; black velvet works in the normal pass (20 stones).
-Known remaining limitation: a dark band covering ~25% of a bright frame with
-stones on it still misses those stones.
+**Stones on a dark backing:** a dark block inside a bright frame merges the
+stones into itself in the normal pass (0 found). There is no automatic retry —
+it was measured to produce ~3500 false marks on an empty textured scene — so the
+local background is a **manual** option: the **🌓 Тени** button turns on
+`opts.localBg` (measured: 8 stones on a dark block → 12 marks; the 4-photo
+baseline 178/94/103/145 becomes 163/96/93/85). Black velvet covering the frame
+works in the normal pass (20 stones).
 
 ### Tap-to-remove false positives
 
