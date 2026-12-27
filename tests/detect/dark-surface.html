@@ -1,0 +1,60 @@
+<!DOCTYPE html><html><body><pre id="out">...</pre>
+<script src="../../js/detector.js"></script>
+<script>
+// Камни на тёмной подложке внутри светлого кадра (риск из ревью): тёмный блок
+// становится «фоном» только в localBg-проходе, поэтому detect делает второй
+// проход, когда первый не нашёл ни одного камня.
+(async function () {
+  const out = document.getElementById('out');
+  let pass = 0, fail = 0;
+  const lines = [];
+  const log = (s) => { lines.push(s); out.textContent = lines.join('\n'); };
+  const eq = (n, g, e) => { const ok = JSON.stringify(g) === JSON.stringify(e); ok ? pass++ : fail++; log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' got ' + JSON.stringify(g) + ' exp ' + JSON.stringify(e))); };
+  const ok = (n, cond, info) => { cond ? pass++ : fail++; log((cond ? 'PASS ' : 'FAIL ') + n + (info ? ' — ' + info : '')); };
+  try {
+    await Detector.init();
+    const W = 800, H = 600;
+    function draw(fn) {
+      const c = document.createElement('canvas'); c.width = W; c.height = H;
+      fn(c.getContext('2d'));
+      return new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = c.toDataURL(); });
+    }
+    const stones = (ctx, block, n, spacing) => {
+      ctx.fillStyle = '#ab9073'; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#2a1e14'; ctx.fillRect(0, 0, block, block);
+      for (let i = 0; i < n; i++) {
+        ctx.fillStyle = '#c22a2a';
+        ctx.beginPath(); ctx.arc(12 + (i % 4) * spacing, 12 + Math.floor(i / 4) * spacing, 6, 0, Math.PI * 2); ctx.fill();
+      }
+    };
+    // 1. Тёмный блок с камнями: обычный проход не находит (блоб склеивает
+    //    камни) → фолбэк localBg находит.
+    const img1 = await draw(ctx => stones(ctx, 120, 8, 28));
+    const m1 = Detector.detect(img1, W, H, { sizeDiv: 100 });
+    ok('dark block + 8 stones found (>0)', m1.length > 0, 'found=' + m1.length);
+    ok('found at least 6 of 8 stones', m1.length >= 6, 'found=' + m1.length);
+    // 2. Без камней — 0 (фолбэк не создаёт ложных меток)
+    const img2 = await draw(ctx => { ctx.fillStyle = '#ab9073'; ctx.fillRect(0, 0, W, H); ctx.fillStyle = '#2a1e14'; ctx.fillRect(0, 0, 120, 120); });
+    eq('dark block without stones → 0', Detector.detect(img2, W, H, { sizeDiv: 100 }).length, 0);
+    // 3. Пустая бумага → 0
+    const img3 = await draw(ctx => { ctx.fillStyle = '#ab9073'; ctx.fillRect(0, 0, W, H); });
+    eq('empty paper → 0', Detector.detect(img3, W, H, { sizeDiv: 100 }).length, 0);
+    // 4. Тёмный фон на весь кадр (бархат) — работает обычным проходом
+    const img4 = await draw(ctx => {
+      ctx.fillStyle = '#1a1a1e'; ctx.fillRect(0, 0, W, H);
+      for (let i = 0; i < 20; i++) {
+        const x = 80 + (i % 5) * 130, y = 100 + Math.floor(i / 5) * 130;
+        const g = ctx.createRadialGradient(x - 4, y - 4, 1, x, y, 16);
+        g.addColorStop(0, '#ff7a7a'); g.addColorStop(0.6, '#d02020'); g.addColorStop(1, '#5a0808');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 16, 0, Math.PI * 2); ctx.fill();
+      }
+    });
+    const m4 = Detector.detect(img4, W, H, { sizeDiv: 100 });
+    ok('black velvet: 20 stones found (~20)', m4.length >= 15 && m4.length <= 30, 'found=' + m4.length);
+    // 5. Первый проход не меняется: явный localBg не обязателен
+    const m1b = Detector.detect(img1, W, H, { sizeDiv: 100 });
+    eq('deterministic (dark block)', m1b.length, m1.length);
+    log('RESULT: pass=' + pass + ' fail=' + fail);
+  } catch (e) { log('ERR ' + (e && e.stack || e)); }
+})();
+</script></body></html>

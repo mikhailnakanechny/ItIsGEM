@@ -53,7 +53,7 @@
 | PWA | `manifest.json` + Service Worker + icons |
 | Hosting | GitHub Pages (HTTPS) |
 | CI/CD | GitHub Actions (`deploy.yml`) — push to `main` auto-deploys |
-| Tests | 17 pages in `tests/detect/` — 420 assertions |
+| Tests | 18 pages in `tests/detect/` — 426 assertions |
 | Version | shown in the header as `v0.0NN` (commit count) |
 
 ---
@@ -130,6 +130,14 @@ the default path is unchanged):
 `tests/detect/clear-synth.html` validates `color` vs `clear` on synthetic clear
 and red stones (there are no real clear stones in the fixture photos), also
 under each opt-in mode.
+
+**Dark surface fallback:** if the normal pass finds **no** stones, the detector
+retries once with `localBg` — this catches stones lying on a dark backing/table
+inside a bright frame (a dark block merges the stones into itself in the normal
+pass). Measured: 8 stones on a dark block → 0 → 12; empty paper and a dark block
+without stones stay at 0; black velvet works in the normal pass (20 stones).
+Known remaining limitation: a dark band covering ~25% of a bright frame with
+stones on it still misses those stones.
 
 ### Tap-to-remove false positives
 

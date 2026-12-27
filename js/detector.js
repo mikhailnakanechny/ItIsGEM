@@ -123,7 +123,36 @@ const Detector = {
    *        фильтр компонент по площади (< 5 px). По умолчанию ВЫКЛ.
    * @returns {{fx:number, fy:number, fr:number, type:'clear'|'color'}[]}
    */
+  /**
+   * Распознать камни на фото.
+   * Двухпроходное поведение: если обычный проход не нашёл НИ ОДНОГО камня,
+   * пробуем ещё раз с opts.localBg (теневой инвариант: локальная L + глобальная
+   * хрома). Это чинит случай «камни лежат на тёмной подложке/столе в светлом
+   * кадре»: тёмный блок становится фоновым, а камни на нём — отдельными
+   * блобами (замер: 8 камней на тёмном блоке 120px: 0 → 12). На пустой бумаге
+   * и на тёмном блоке без камней localBg даёт 0 — ложных меток не появляется.
+   * Если камни найдены обычным проходом, второй проход не запускается
+   * (счётчики не меняются).
+   * @param {HTMLImageElement|HTMLCanvasElement|ImageData} src
+   * @param {number} imgW @param {number} imgH
+   * @param {object} [opts]
+   * @returns {{fx:number, fy:number, fr:number, type:'clear'|'color'}[]}
+   */
   detect(src, imgW, imgH, opts) {
+    opts = opts || {};
+    const marks = this._detectOnce(src, imgW, imgH, opts);
+    if (marks.length === 0 && !opts.localBg) {
+      const retry = this._detectOnce(src, imgW, imgH, Object.assign({}, opts, { localBg: true }));
+      if (retry.length > 0) return retry;
+    }
+    return marks;
+  },
+
+  /**
+   * Один проход детекции (см. detect). Возвращает метки обычным путём либо
+   * с опт-инами из opts (localBg / fillHoles / areaFilter / minSpacing).
+   */
+  _detectOnce(src, imgW, imgH, opts) {
     opts = opts || {};
     const sizeDiv = opts.sizeDiv || 100;
     // Калибровка линейкой: диаметр камня в пикселях исходного фото
