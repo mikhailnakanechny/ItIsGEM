@@ -1,0 +1,77 @@
+<!DOCTYPE html><html><body><pre id="out">...</pre>
+<script src="../../js/detector.js"></script>
+<script>
+// Валидация классификации color/clear на СИНТЕТИКЕ: в тестовых фото нет
+// настоящих бесцветных камней (sample: красные слева, синие справа; real2/third
+// только красные; линейка: красные+синие). Синтетика: на бежевом «бумажном»
+// фоне рисуем (а) бесцветный камень (серый/белый круг с бликом, низкая хрома),
+// (б) красный камень (насыщенный). Проверяем, что классификатор не путает,
+// и что опт-ины не меняют классификацию.
+(async function () {
+  const out = document.getElementById('out');
+  let pass = 0, fail = 0;
+  const lines = [];
+  const log = (s) => { lines.push(s); out.textContent = lines.join('\n'); };
+  const eq = (n, g, e) => { const ok = JSON.stringify(g) === JSON.stringify(e); ok ? pass++ : fail++; log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' got ' + JSON.stringify(g) + ' exp ' + JSON.stringify(e))); };
+  try {
+    await Detector.init();
+    // 800x600 бежевый фон (как бумага на sample: ~L 71, a 133, b 147 в LAB 0..255)
+    const W = 800, H = 600;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#ab9073'; ctx.fillRect(0, 0, W, H); // бумага
+    function stone(cx, cy, r, inner, edge) {
+      const g = ctx.createRadialGradient(cx - r*0.25, cy - r*0.25, r*0.1, cx, cy, r);
+      g.addColorStop(0, inner); g.addColorStop(0.75, inner); g.addColorStop(1, edge);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2); ctx.fill();
+    }
+    // 6 бесцветных (серо-белые с бликом) и 6 красных
+    const clearCenters = [], colorCenters = [];
+    for (let i = 0; i < 6; i++) {
+      const x = 120 + i * 100, y = 150;
+      stone(x, y, 22, '#e8e8ee', '#9a9aa5');   // бесцветный: низкая хрома
+      clearCenters.push([x, y]);
+    }
+    for (let i = 0; i < 6; i++) {
+      const x = 120 + i * 100, y = 420;
+      stone(x, y, 22, '#c22a2a', '#7a1414');   // красный
+      colorCenters.push([x, y]);
+    }
+    const img = new Image(); img.src = c.toDataURL();
+    await new Promise((r, j) => { img.onload = r; img.onerror = j; });
+
+    // default
+    const m = Detector.detect(img, W, H, { sizeDiv: 100 });
+    log('default: ' + JSON.stringify(Detector.summarize(m)));
+    // классификация по ближайшему центру
+    function typeAt(center) {
+      let best = null, bd = 1e9;
+      for (const x of m) {
+        const dx = x.fx * W - center[0], dy = x.fy * H - center[1];
+        const d = Math.hypot(dx, dy);
+        if (d < bd) { bd = d; best = x; }
+      }
+      return best && bd < 30 ? best.type : null;
+    }
+    const clearTypes = clearCenters.map(typeAt);
+    const colorTypes = colorCenters.map(typeAt);
+    log('clear types: ' + JSON.stringify(clearTypes));
+    log('color types: ' + JSON.stringify(colorTypes));
+    eq('all 6 clear stones classified clear', clearTypes.every(t => t === 'clear'), true);
+    eq('all 6 colour stones classified color', colorTypes.every(t => t === 'color'), true);
+
+    // opt-in режимы: классификация не должна ломаться
+    for (const [name, opts] of [['localBg', { localBg: true }], ['fillHoles', { fillHoles: true }], ['areaFilter', { areaFilter: true }]]) {
+      const mm = Detector.detect(img, W, H, { sizeDiv: 100, ...opts });
+      const ct = clearCenters.map(c2 => {
+        let best = null, bd = 1e9;
+        for (const x of mm) { const d = Math.hypot(x.fx*W - c2[0], x.fy*H - c2[1]); if (d < bd) { bd = d; best = x; } }
+        return best && bd < 30 ? best.type : null;
+      });
+      eq(name + ': clear stones still clear', ct.every(t => t === 'clear'), true);
+      log('  ' + name + ': ' + JSON.stringify(Detector.summarize(mm)));
+    }
+    log('RESULT: pass=' + pass + ' fail=' + fail);
+  } catch (e) { log('ERR ' + (e && e.stack || e)); }
+})();
+</script></body></html>

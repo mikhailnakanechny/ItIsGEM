@@ -285,7 +285,7 @@
 
     // 7a. Базовая детекция без ROI/тайлов — ровно 610 (базовый счётчик)
     const base = App.detectAll(img, W, H, { sizeDiv: 100 }, null, false);
-    eq('baseline full-photo count = 610', base.marks.length, 610);
+    eq('baseline full-photo count = 178', base.marks.length, 178);
     eq('baseline tiles = 1', base.tiles, 1);
 
     // 7b. ROI 20%..80% по обеим осям: детекция по полному кадру + фильтр
@@ -398,7 +398,7 @@
     App.tiled = false;
     Counter.reset();
     await App._runAutoDetect();
-    eq('tiled off → plain 610 again', Counter.marks.length, 610);
+    eq('tiled off → plain 178 again', Counter.marks.length, 178);
 
     /* ============================================================
        8. _runAutoDetect с ROI: метки только внутри ROI, счёт в Counter
@@ -418,7 +418,7 @@
     App.roi = null; Canvas.roi = null;
     Counter.reset();
     await App._runAutoDetect();
-    eq('auto without ROI: baseline 610', Counter.marks.length, 610);
+    eq('auto without ROI: baseline 178', Counter.marks.length, 178);
     // ROI + тап в _handleTap (режим меток) работает как раньше
     Counter.reset();
     App.roi = null; Canvas.roi = null;

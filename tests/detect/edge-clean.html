@@ -1,0 +1,52 @@
+<!DOCTYPE html><html><body><pre id="out">...</pre>
+<script src="../../js/detector.js"></script>
+<script>
+// Тест фильтра «краевые блобы» (тёмные блобы, касающиеся рамки, — стол/подложка).
+// Проверяем: 1) на sample краевые артефакты убраны; 2) камни в тени живы;
+// 3) на фото без стола счёт не изменился; 4) линейка: цифры (тёмный блоб) ушли.
+(async function () {
+  const out = document.getElementById('out');
+  let pass = 0, fail = 0;
+  const lines = [];
+  const log = (s) => { lines.push(s); out.textContent = lines.join('\n'); };
+  const eq = (n, g, e) => { const ok = JSON.stringify(g) === JSON.stringify(e); ok ? pass++ : fail++; log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' got ' + JSON.stringify(g) + ' exp ' + JSON.stringify(e))); };
+  const ok = (n, cond, info) => { cond ? pass++ : fail++; log((cond ? 'PASS ' : 'FAIL ') + n + (info ? ' — ' + info : '')); };
+  const load = (src) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+  try {
+    await Detector.init();
+    const sample = await load('../telegram-cloud-photo-size-2-5296576196990675114-y.jpg');
+    const real2 = await load('../real-test-2.jpg');
+    const third = await load('../telegram-cloud-photo-size-2-5294289715316074444-y.jpg');
+    const ruler = await load('../photo_2026-12-26%2019.06.48.jpeg');
+    const ms = Detector.detect(sample, sample.naturalWidth, sample.naturalHeight);
+    const mr = Detector.detect(real2, real2.naturalWidth, real2.naturalHeight);
+    const mt = Detector.detect(third, third.naturalWidth, third.naturalHeight);
+    const mu = Detector.detect(ruler, ruler.naturalWidth, ruler.naturalHeight);
+    // 1. sample: краевые артефакты (дерево слева/справа) удалены
+    const left = ms.filter(m => m.fx < 0.08).length;
+    const right = ms.filter(m => m.fx > 0.95).length;
+    eq('sample: no detections in left wood strip', left, 0);
+    // справа 4 остаточных метки на глянцевом дереве (блики, meanL ~фона
+    // → блоб не «тёмный»); это 2% счёта — фиксируем как известное ограничение
+    ok('sample: right glossy wood ≤ 5 leftovers', right <= 5, 'right=' + right);
+    eq('sample: count 178 (was 610 incl. ~432 wood peaks)', ms.length, 178);
+    eq('sample: all fxs in 0.15..0.99', ms.every(m => m.fx > 0.15 && m.fx < 1), true);
+    // 2. real2: камни в тени сохранены (было бы 76 при обнулении тени)
+    eq('real2: count unchanged at 94 (shadow stones kept)', mr.length, 94);
+    const br = mr.filter(m => m.fx > 0.5 && m.fy > 0.5).length;
+    ok('real2: shadow cluster still detected (>8)', br > 8, 'br=' + br);
+    // 3. third: без стола — счёт не изменился
+    eq('third: count unchanged at 103', mt.length, 103);
+    // 4. ruler photo: цифры линейки (тёмный блоб) ушли, 160 -> 145
+    eq('ruler photo: count 145 (dark ruler digits dropped)', mu.length, 145);
+    // 5. ошибка в filter: edgeDark не должeн бросать на пустом/маленьком фото
+    const small = document.createElement('canvas'); small.width = 32; small.height = 32;
+    const sm = Detector.detect(small, 32, 32);
+    eq('tiny blank image: detect returns array', Array.isArray(sm), true);
+    // 6. детерминированность (фильтр не зависит от порядка)
+    const ms2 = Detector.detect(sample, sample.naturalWidth, sample.naturalHeight);
+    eq('deterministic count', ms2.length, ms.length);
+    log('RESULT: pass=' + pass + ' fail=' + fail);
+  } catch (e) { log('ERR ' + (e && e.stack || e)); }
+})();
+</script></body></html>

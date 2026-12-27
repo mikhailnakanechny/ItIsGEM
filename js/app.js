@@ -99,6 +99,10 @@ const App = {
     if (roiClear) {
       roiClear.addEventListener('click', () => this.clearRoi());
     }
+    const roiZoom = document.getElementById('btn-roi-zoom');
+    if (roiZoom) {
+      roiZoom.addEventListener('click', () => this.zoomToRoi());
+    }
     // Отмена рисования рамки (Esc), как у модалок
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && this.roiMode) {
@@ -440,6 +444,17 @@ const App = {
     Canvas.roiMode = false;
     this.updateRoiUI();
     Canvas.redraw();
+    // Сразу приближаем к области — «осмотреть выделенный участок»
+    if (this.roi) {
+      try { Canvas.zoomToRect(this.roi); } catch (e) { /* зум не критичен */ }
+    }
+  },
+
+  /** Приблизить канвас к рамке ROI (осмотреть область) */
+  zoomToRoi() {
+    if (!this.roi) { Toast.show('✂️ Сначала выберите область'); return; }
+    const ok = Canvas.zoomToRect(this.roi);
+    Toast.show(ok ? '🔍 Приближено к области' : '✂️ Область почти весь кадр — без зума');
   },
 
   /** Обновить подписи кнопок ROI и флаг «идёт рисование» */
@@ -452,6 +467,8 @@ const App = {
       btn.textContent = this.roiMode ? '✂️ Рамка…' : (this.roi ? '✂️ Область ✓' : '✂️ Область');
     }
     if (clearBtn) clearBtn.classList.toggle('hidden', !this.roi);
+    const zoomBtn = document.getElementById('btn-roi-zoom');
+    if (zoomBtn) zoomBtn.classList.toggle('hidden', !this.roi);
   },
 
   /**

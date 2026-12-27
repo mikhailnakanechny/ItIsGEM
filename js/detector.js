@@ -178,6 +178,7 @@ const Detector = {
 
       // 2. Фон: медиана LAB по сетке точек (устойчиво к углам-столу/тени)
       const bg = this._background(lab, procW, procH);
+      this._bgL = bg.L; // L фона — нужен фильтру тёмных краевых блобов
 
       // minDist — диаметр камня в пикселях рабочего изображения (нужен уже
       // раньше для заливки дырок / фильтра площади). Приоритет: stonePx
@@ -206,35 +207,27 @@ const Detector = {
         cv.split(bgBlur, bgPlanes);
         bgL = bgPlanes.get(0); bga = bgPlanes.get(1); bgb = bgPlanes.get(2);
 
-        // |chan - blur(chan)| в float
-        cL = new cv.Mat(); cA = new cv.Mat(); cB = new cv.Mat();
+        // ТЕНЕВОЙ ИНВАРИАНТ: светлота сравнивается с ЛОКАЛЬНЫМ фоном
+        // (||L - blur(L)|| — тень/неравномерный свет не создают перепада),
+        // а хрома — с ГЛОБАЛЬНЫМ фоном-медианой (a,b камня не зависят от
+        // тени, зато «постоянно» отличают красный/синий от бумаги).
+        // Прежний вариант (локальный ΔE целиком, min с глобальным) на
+        // синтетике с 12 камнями давал 429 меток вместо 30: локальные
+        // отклонения L по всей бумаге пускались в порог. Эта схема
+        // сдерживает фон: хрома глобальная (dA/dB — как раньше).
+        cL = new cv.Mat();
         cv.absdiff(chanL, bgL, cL);
-        cv.absdiff(chana, bga, cA);
-        cv.absdiff(chanb, bgb, cB);
-        wL = new cv.Mat(); wA = new cv.Mat(); wB = new cv.Mat();
+        wL = new cv.Mat();
         cL.convertTo(wL, cv.CV_32F, this.LOCAL_W_L);
-        cA.convertTo(wA, cv.CV_32F, this.LOCAL_W_C);
-        cB.convertTo(wB, cv.CV_32F, this.LOCAL_W_C);
-        // ΔE_local = sqrt((0.6·dL)² + (1.4·da)² + (1.4·db)²):
-        // сначала sqrt((wL·dL)²+(wC·da)²), затем sqrt(prev²+(wC·db)²)
-        mL = new cv.Mat(); mLoc = new cv.Mat();
-        cv.magnitude(wL, wA, mL);
-        cv.magnitude(mL, wB, mLoc);
-        // ΔE_глоб — прежняя (для слияния min): считаем в тех же Mat m1/mag
-        dL = this._absDiff(chanL, bg.L);
         da = this._absDiff(chana, bg.a);
         db = this._absDiff(chanb, bg.b);
-        m1 = new cv.Mat();
-        cv.magnitude(dL, da, m1);
-        mag = new cv.Mat();
-        cv.magnitude(m1, db, mag);
-        // min(ΔE_local, ΔE_глоб): локальный фон ловит тени, глобальный — крупные
-        // равномерные отличия (камни на разном фоне); берём меньшее, чтобы не
-        // терять ни один из критериев. (Итог на фото-примере: 305 вместо 610 —
-        // локальный фон «смягчает» разницу камень/стол, поэтому по умолчанию ВЫКЛ.)
-        cv.min(mLoc, mag, mag);
+        mL = new cv.Mat(); mLoc = new cv.Mat();
+        cv.magnitude(wL, da, mL);
+        cv.magnitude(mL, db, mLoc);
+        // делить/усиливать хрому не нужно: da, db уже «в своих единицах»
+        // (LAB: 1 ед ≈ 1 дE); wL — с весом 0.6, чтобы тень мягче
         de8 = new cv.Mat();
-        mag.convertTo(de8, cv.CV_8U);
+        mLoc.convertTo(de8, cv.CV_8U);
       } else {
         dL = this._absDiff(chanL, bg.L);
         da = this._absDiff(chana, bg.a);
@@ -335,6 +328,60 @@ const Detector = {
         }
       }
 
+      // Тёмные объекты у края кадра (деревянный стол/подложка/тень) — не камни.
+      // НА sample: 337 пиков у левого края + 85 у правого из 610 — это текстура
+      // стола (дерево под бумагой). Признак «мебельного» блоба: компонента
+      // маски КАСАЕТСЯ РАМКИ и её средняя L заметно ниже фона (дерево L~48
+      // против фона-бумаги L=162).
+      // НЕЛЬЗЯ обнулять такой блоб целиком: в тени на real-test-2 лежат
+      // настоящие камни (18 шт.) и обнуление тени убивало их (94 → 76).
+      // Поэтому блоб помечается (edgeDark), а отбрасывается он ТОЛЬКО если
+      // «плотный»: пиков в нём больше, чем площадь/1000. Замер: дерево —
+      // 414 пиков / 56890 px ≈ 0.0073 пика/px; тень — 18 / 116876 ≈ 0.00015.
+      // Разница ~50×, порог надёжно разделяет: дерево гасится целиком,
+      // тень остаётся (камни в тени сохранены: real2 94, third 103).
+      let edgeDark = null;
+      const bgLum = (bg && bg.L > 0) ? bg.L : 255;
+      {
+        try {
+          const labCC = new cv.Mat(), stCC = new cv.Mat(), ctCC = new cv.Mat();
+          const nCC = cv.connectedComponentsWithStats(mask, labCC, stCC, ctCC, 8, cv.CV_32S);
+          const frameA = procW * procH;
+          const darkLabels = [];
+          for (let l = 1; l < nCC; l++) {
+            const x0 = stCC.data32S[l * stCC.cols + cv.CC_STAT_LEFT];
+            const y0 = stCC.data32S[l * stCC.cols + cv.CC_STAT_TOP];
+            const w0 = stCC.data32S[l * stCC.cols + cv.CC_STAT_WIDTH];
+            const h0 = stCC.data32S[l * stCC.cols + cv.CC_STAT_HEIGHT];
+            const area = stCC.data32S[l * stCC.cols + cv.CC_STAT_AREA];
+            const touches = x0 <= 0 || y0 <= 0 || x0 + w0 >= procW || y0 + h0 >= procH;
+            if (!touches || area < frameA * 0.002) continue;
+            let sL = 0, cnt = 0;
+            for (let y = y0; y < y0 + h0; y++) {
+              for (let x = x0; x < x0 + w0; x++) {
+                if (labCC.data32S[y * procW + x] === l) { sL += chanL.data[y * procW + x]; cnt++; }
+              }
+            }
+            const meanL = cnt > 0 ? sL / cnt : 255;
+            if (meanL < bgLum * 0.75) darkLabels.push(l);
+          }
+          if (darkLabels.length) {
+            // edgeDark: 0 = обычный пиксель; иначе индекс блоба+1 (для подсчёта
+            // «пиков на блоб» — см. фильтр ниже)
+            edgeDark = new Int32Array(procW * procH);
+            const idxOf = new Map();
+            darkLabels.forEach((l, k) => idxOf.set(l, k + 1));
+            for (let i = 0; i < procW * procH; i++) {
+              const l = labCC.data32S[i];
+              if (l > 0 && idxOf.has(l)) edgeDark[i] = idxOf.get(l);
+            }
+            // площади тёмных блобов — нужны плотностному фильтру (пиков на px)
+            this._edgeDarkAreas = darkLabels.map(l => stCC.data32S[l * stCC.cols + cv.CC_STAT_AREA]);
+          }
+          labCC.delete(); stCC.delete(); ctCC.delete();
+        } catch (e) { /* не критично */ }
+      }
+
       // Край кадра (лоток/стол/тень) — не камни. Обнуляем полосу у рамки,
       // иначе край даёт «огромные» круги через Distance Transform.
       const bw = Math.max(4, Math.round(Math.min(procW, procH) * 0.03));
@@ -412,6 +459,38 @@ const Detector = {
           candidates.push({ x, y, r, idx });
         }
       }
+      // Тёмные краевые блобы (дерево/стол): оставляем только камне-размерные
+      // пики. fr > 1.8× медианы fr всех кандидатов — «текстурный» пик стола,
+      // отбрасываем (на sample это 337+85 ложных, реальные камни в тени — нет).
+      let candArr = candidates;
+      if (edgeDark) {
+        // Тёмные краевые блобы — это мебель (стол/подложка/тень), а не камни.
+        // Различаем «текстуру стола» и «тень с камнями» по ПЛОТНОСТИ ПИКОВ
+        // на площадь блоба (замерено):
+        //   • дерево (sample): 414 пика / 56890 px ≈ 0.0073 пика/px;
+        //   • тень (real-test-2): 18 пиков / 116876 px ≈ 0.00015 пика/px.
+        // Разница ~50×. Если в блобе пиков больше, чем площадь/1000 — это
+        // текстура (мебель); такой блоб гасим целиком (все его пики).
+        // Иначе (тень) пики остаются — камни в тени не теряются.
+        const perBlob = new Map();
+        for (const c of candidates) {
+          const lbl = edgeDark[c.idx];
+          if (lbl) perBlob.set(lbl, (perBlob.get(lbl) || 0) + 1);
+        }
+        const dropBlobs = new Set();
+        const areas = this._edgeDarkAreas || [];
+        for (const [lbl, cnt] of perBlob) {
+          const area = areas[lbl - 1] || 0;
+          if (cnt > Math.max(8, area / 1000)) dropBlobs.add(lbl);
+        }
+        candArr = candidates.filter(c => {
+          const lbl = edgeDark[c.idx];
+          if (!lbl) return true;           // вне тёмных блобов — как было
+          return !dropBlobs.has(lbl);       // текстура стола — вон; тень — оставить
+        });
+        this._lastEdgeDropped = dropBlobs.size;
+      }
+
       // Greedy NMS (по желанию, opts.minSpacing): сильные пики первыми,
       // дубликаты ближе N × estRadius — вон. По умолчанию ВЫКЛ:
       // на тестовом фото 610 камней он резко режет (610 → 103 при N=1.35,
@@ -421,15 +500,15 @@ const Detector = {
       // dist в пиках (локальные максимумы distance transform) — это честная
       // половина диаметра камня, а не медиана радиуса случайных кандидатов
       // (туда попадает «пол» minRadius и шум). Клэмп [2.2, 0.06·min(W,H)].
-      candidates.sort((a, b) => b.r - a.r);
+      candArr.sort((a, b) => b.r - a.r);
       const kept = [];
       if (typeof opts.minSpacing === 'number' && opts.minSpacing > 0) {
         const spacingK = opts.minSpacing;
-        const estRadius = this._estRadius(candidates, Math.min(procW, procH));
+        const estRadius = this._estRadius(candArr, Math.min(procW, procH));
         const spacingPx = spacingK * estRadius;
         this._lastEstRadius = estRadius;
         this._lastSpacingPx = spacingPx;
-        for (const c of candidates) {
+        for (const c of candArr) {
           let dup = false;
           for (let j = 0; j < kept.length; j++) {
             const o = kept[j];
@@ -439,7 +518,7 @@ const Detector = {
           if (!dup) kept.push(c);
         }
       } else {
-        for (const c of candidates) kept.push(c);
+        for (const c of candArr) kept.push(c);
       }
 
       const marks = [];

@@ -1,0 +1,44 @@
+<!DOCTYPE html><html><body><pre id="out">...</pre>
+<script src="../../js/storage.js"></script><script src="../../js/toast.js"></script>
+<script src="../../js/counter.js"></script><script src="../../js/canvas.js"></script>
+<script>
+(async function () {
+  const out = document.getElementById('out');
+  let pass = 0, fail = 0;
+  const lines = [];
+  const log = (s) => { lines.push(s); out.textContent = lines.join('\n'); };
+  const eq = (n, g, e) => { const ok = JSON.stringify(g) === JSON.stringify(e); ok ? pass++ : fail++; log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : ' got ' + JSON.stringify(g) + ' exp ' + JSON.stringify(e))); };
+  try {
+    document.body.insertAdjacentHTML('beforeend', '<div id="camera-container" style="width:800px;height:600px"><canvas id="overlay-canvas"></canvas></div><div id="empty-state"></div><span id="clear-count">0</span><span id="color-count">0</span><span id="total-count">0</span><button id="btn-clear-mode"></button><button id="btn-color-mode"></button><button id="btn-undo"></button>');
+    Counter.init(); Canvas.init();
+    const img = new Image(); img.src = '../telegram-cloud-photo-size-2-5296576196990675114-y.jpg';
+    await new Promise((r, j) => { img.onload = r; img.onerror = j; });
+    Canvas.onPhotoReady(img, img.naturalWidth, img.naturalHeight);
+    // zoomToRect: рамка 0.2..0.5 x 0.3..0.6 → рамка должна вписаться, центр — в центре канваса
+    const roi = { fx0: 0.2, fy0: 0.3, fx1: 0.5, fy1: 0.6 };
+    const ok = Canvas.zoomToRect(roi);
+    eq('zoomToRect returns true', ok, true);
+    log('zoom=' + Canvas.zoom.toFixed(2) + ' pan=' + Canvas.panX.toFixed(1) + ',' + Canvas.panY.toFixed(1));
+    // центр рамки должен оказаться в центре канваса
+    const sp = Canvas._toScreen(((roi.fx0+roi.fx1)/2)*Canvas.photoW, ((roi.fy0+roi.fy1)/2)*Canvas.photoH);
+    eq('ROI centre maps to canvas centre (x)', Math.abs(sp.x - Canvas.canvas.width/2) < 2, true);
+    eq('ROI centre maps to canvas centre (y)', Math.abs(sp.y - Canvas.canvas.height/2) < 2, true);
+    // углы рамки должны быть в пределах канваса (рамка помещается)
+    const c0 = Canvas._toScreen(roi.fx0*Canvas.photoW, roi.fy0*Canvas.photoH);
+    const c1 = Canvas._toScreen(roi.fx1*Canvas.photoW, roi.fy1*Canvas.photoH);
+    eq('ROI top-left inside canvas', c0.x >= 0 && c0.y >= 0, true);
+    eq('ROI bottom-right inside canvas', c1.x <= Canvas.canvas.width + 1 && c1.y <= Canvas.canvas.height + 1, true);
+    // рамка во весь кадр → зум сбрасывается
+    const ok2 = Canvas.zoomToRect({ fx0: 0, fy0: 0, fx1: 1, fy1: 1 });
+    eq('full-frame ROI → no zoom (returns false)', ok2, false);
+    eq('full-frame ROI → zoom reset to 1', Canvas.zoom, 1);
+    // null/undefined безопасно
+    eq('zoomToRect(null) returns false', Canvas.zoomToRect(null), false);
+    // маленькая рамка → зум не больше MAX_ZOOM
+    Canvas.zoomToRect({ fx0: 0.5, fy0: 0.5, fx1: 0.5001, fy1: 0.5001 });
+    eq('tiny ROI clamps to MAX_ZOOM', Canvas.zoom <= Canvas.MAX_ZOOM, true);
+    Canvas.resetZoom();
+    log('RESULT: pass=' + pass + ' fail=' + fail);
+  } catch (e) { log('ERR ' + (e && e.stack || e)); }
+})();
+</script></body></html>

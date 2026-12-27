@@ -34,8 +34,9 @@
     const clear = marks.filter(m => m.type === 'clear').length;
     log('color=' + color + ' clear=' + clear);
 
-    // Sample photo: ~600-630 stones (pipeline tuned; +-5% tolerance)
-    eq('sample count in 600..630', marks.length >= 600 && marks.length <= 630, true);
+    // Sample photo: ~178 stones after the dark-edge-blob filter dropped the
+    // wood-table artifacts (was 610 incl. ~432 false peaks on wood edges).
+    eq('sample count in 160..200', marks.length >= 160 && marks.length <= 200, true);
     eq('both types present (color)', color > 0, true);
     eq('both types present (clear)', clear > 0, true);
     eq('every mark has type color|clear', marks.every(m => m.type === 'color' || m.type === 'clear'), true);
@@ -50,12 +51,14 @@
     eq('stonePx option returns marks', calMarks.length > 0, true);
     eq('stonePx overrides sizeDiv (count differs)', calMarks.length !== w0, true);
     eq('stonePx marks have fr>0', calMarks.every(m => m.fr > 0), true);
-    // Исключаем верхнюю полосу 15% — детекций должно стать меньше
+    // Исключаем ЛЕВУЮ полосу 30% (там красный кластер — камни есть) —
+    // детекций должно стать меньше. Верхние 15% после фильтра краевых
+    // блобов пусты, поэтому полосу выбираем ту, где точно есть метки.
     const cut = Detector.detect(img, img.naturalWidth, img.naturalHeight, {
-      rulerRect: { x0: 0, y0: 0, x1: img.naturalWidth, y1: Math.round(img.naturalHeight * 0.15) }
+      rulerRect: { x0: 0, y0: 0, x1: Math.round(img.naturalWidth * 0.3), y1: img.naturalHeight }
     });
-    eq('rulerRect excludes top band', cut.length < w0, true);
-    eq('rulerRect marks outside excluded band', cut.every(m => m.fy > 0.15), true);
+    eq('rulerRect excludes left band', cut.length < w0, true);
+    eq('rulerRect marks outside excluded band', cut.every(m => m.fx > 0.3), true);
 
     // Memory leak check: 5 consecutive detect() runs, wasm heap must not grow
     const heapBefore = cv.HEAPU8.length;

@@ -51,7 +51,7 @@ function wait(ms){ return new Promise(r => setTimeout(r, ms)); }
     await Detector.init();
     const marks = Detector.detect(img, img.naturalWidth, img.naturalHeight);
     marks.forEach(m => { Counter.currentMode = m.type; Counter.addMark(m.fx, m.fy, 0, m.fr, m.type); });
-    eq('auto detect found in 600..630', marks.length >= 600 && marks.length <= 630, true);
+    eq('auto detect found in 160..200', marks.length >= 160 && marks.length <= 200, true);
     L('INFO auto marks=' + marks.length);
     eq('auto classify has color', Counter.getCounts().color > 0, true);
     eq('auto classify has clear', Counter.getCounts().clear > 0, true);

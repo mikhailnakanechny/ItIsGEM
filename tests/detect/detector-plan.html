@@ -54,10 +54,10 @@
       base[name] = m.length;
       info('base ' + name, { count: m.length, ms: Math.round(performance.now() - t0) });
     }
-    eq('baseline sample === 610', base.sample, 610);
+    eq('baseline sample === 178 (edge blobs dropped)', base.sample, 178);
     eq('baseline real2 === 94', base.real2, 94);
     eq('baseline third === 103', base.third, 103);
-    eq('baseline ruler === 160', base.ruler, 160);
+    eq('baseline ruler === 145 (ruler digits dropped as dark blob)', base.ruler, 145);
 
     // --- 2. Opt-in режимы: считаем на всех 4 фото ---
     const MODES = {
@@ -80,16 +80,16 @@
     }
     info('counts', res);
 
-    // localBg: опт-ин; на фото-примере ~305 вместо 610 (локальный фон смягчает
+    // localBg: опт-ин (теневой инвариант: локальная L + глобальная хрома);
     // разницу камень/стол), на фото с линейкой 371 — поэтому по умолчанию ВЫКЛ.
     // Проверяем, что режим вообще работает и детектит камни.
     for (const name of Object.keys(res.localBg)) {
       eq('localBg ' + name + ' finds stones (>0)', res.localBg[name] > 0, true);
     }
     eq('localBg sample differs from baseline', res.localBg.sample !== base.sample, true);
-    eq('localBg sample ~305', res.localBg.sample >= 200 && res.localBg.sample <= 420, true);
+    eq('localBg sample ~163 (shadow-invariant)', res.localBg.sample >= 140 && res.localBg.sample <= 200, true);
     // fillHoles: опт-ин; дырок не больше (заливка дырок только добавляет пиксели)
-    eq('fillHoles sample ~605', res.fillHoles.sample >= 540 && res.fillHoles.sample <= 610, true);
+    eq('fillHoles sample ~169', res.fillHoles.sample >= 150 && res.fillHoles.sample <= 190, true);
     // areaFilter: опт-ин; компонент становится больше (open убран)
     eq('areaFilter sample >= baseline (open removed)', res.areaFilter.sample >= base.sample, true);
     eq('areaFilter sample <= baseline*1.1', res.areaFilter.sample <= base.sample * 1.1, true);
@@ -140,7 +140,10 @@
     for (const [label, opts] of [['default', undefined], ['localBg', { localBg: true }], ['fillHoles', { fillHoles: true }],
       ['areaFilter', { areaFilter: true }], ['localBg+fillHoles', { localBg: true, fillHoles: true }],
       ['nms', { minSpacing: 1.35 }]]) {
-      Detector.detect(sample, sample.naturalWidth, sample.naturalHeight, opts); // warm-up
+      // два прогревочных прогона: wasm-куча может вырасти один раз при
+      // первой аллокации нового режима, дальше обязана быть стабильной
+      Detector.detect(sample, sample.naturalWidth, sample.naturalHeight, opts);
+      Detector.detect(sample, sample.naturalWidth, sample.naturalHeight, opts);
       const before = cv.HEAPU8.length;
       for (let i = 0; i < 5; i++) Detector.detect(sample, sample.naturalWidth, sample.naturalHeight, opts);
       const after = cv.HEAPU8.length;

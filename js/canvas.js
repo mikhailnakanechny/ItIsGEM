@@ -247,6 +247,34 @@ const Canvas = {
     this._updateZoomHint();
   },
 
+  /**
+   * Приблизить фото так, чтобы рамка ROI (доли 0..1) заняла весь канвас.
+   * Если рамка почти во весь кадр — сбрасываем зум (иначе не имеет смысла).
+   * @param {{fx0:number, fy0:number, fx1:number, fy1:number}} roi
+   * @returns {boolean} true, если зум применён
+   */
+  zoomToRect(roi) {
+    if (!this.photoImg || !roi || !(this.scaleX > 0)) return false;
+    const W = this.canvas.width, H = this.canvas.height;
+    const bw = Math.max(1e-6, (roi.fx1 - roi.fx0) * this.photoW);
+    const bh = Math.max(1e-6, (roi.fy1 - roi.fy0) * this.photoH);
+    // какой зум нужен, чтобы рамка вписалась в канвас (с запасом 1.05)
+    const fit = Math.min((W * 0.95) / (bw * this.scaleX), (H * 0.95) / (bh * this.scaleY));
+    const z = Math.max(this.MIN_ZOOM, Math.min(this.MAX_ZOOM, fit));
+    if (!(z > 1.01)) { this.resetZoom(); this.redraw(); return false; }
+    this.zoom = z;
+    // центрируем рамку: pan = центр канваса − центр рамки (в масштабе z)
+    const cx = ((roi.fx0 + roi.fx1) / 2) * this.photoW;
+    const cy = ((roi.fy0 + roi.fy1) / 2) * this.photoH;
+    const zx = this.scaleX * z, zy = this.scaleY * z;
+    this.panX = W / 2 - (cx * zx + this.offsetX * z);
+    this.panY = H / 2 - (cy * zy + this.offsetY * z);
+    this._clampPan();
+    this._updateZoomHint();
+    this.redraw();
+    return true;
+  },
+
   /** Подпись/индикатор зума: «🔍 2.0×» (клик — сбросить). null, если зум = 1 */
   _updateZoomHint() {
     const el = document.getElementById('zoom-hint');

@@ -53,7 +53,7 @@
 | PWA | `manifest.json` + Service Worker + icons |
 | Hosting | GitHub Pages (HTTPS) |
 | CI/CD | GitHub Actions (`deploy.yml`) — push to `main` auto-deploys |
-| Tests | 14 pages in `tests/detect/` — 396 assertions |
+| Tests | 17 pages in `tests/detect/` — 420 assertions |
 | Version | shown in the header as `v0.0NN` (commit count) |
 
 ---
@@ -106,10 +106,30 @@ Either way the app:
 - the **Stone size** slider (XS/S/M/L → divisor 220/150/100/65) remains as a
   **fallback** when no ruler calibration is done
 
-The frame border (tray edge / table) is masked out, and oversized blobs are
-ignored, so edges don't produce false circles.
+The frame border (tray edge / table) is masked out. **Dark blobs touching the
+frame** (wood table, dark backing, the ruler's black digits) are recognised as
+furniture and dropped when they are *dense with peaks* (peaks per px > 1/1000) —
+so the sample photo's wood strips (≈430 false peaks) are gone while real stones
+lying in a shadow (real-test-2) stay. A glossy wood strip can still leave a few
+marks (4 on the sample).
 
-On the sample photo (1280×960): **~610 stones** (color + clear).
+On the sample photo (1280×960): **~178 stones** (was 610 with the wood-table
+false peaks), real-test-2: 94, third: 103, ruler photo: 145.
+
+**Optional detector modes** (`Detector.detect(..., opts)`; all off by default,
+the default path is unchanged):
+- `opts.localBg` — shadow-invariant background: lightness vs a local blurred
+  background, chroma vs the global median. Gives 163/96/93/85 on the 4 photos
+  and matches the default exactly on a synthetic image (12 stones: 30 marks).
+- `opts.fillHoles` — fills only small interior holes (glint "donuts"), keeps
+  big gaps inside rings of touching stones (169 on the sample).
+- `opts.areaFilter` — area filter (< 5 px components) instead of a 3×3 open,
+  keeps tiny stones in shadows (185 on the sample).
+- `opts.minSpacing` — greedy NMS (e.g. 0.3/0.6/1.35 → 148/126/115 on the sample).
+
+`tests/detect/clear-synth.html` validates `color` vs `clear` on synthetic clear
+and red stones (there are no real clear stones in the fixture photos), also
+under each opt-in mode.
 
 ### Tap-to-remove false positives
 
